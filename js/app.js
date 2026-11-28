@@ -1127,7 +1127,7 @@ async function winningSequence(pi, color, dart, throw3d, land2d) {
       // The video ends on a bullseye, so it only plays to the end when the winning dart really is one;
       // otherwise it stops mid-flight and the 3D board lands the dart in the real bed.
       const bull = dart.value === 25 && dart.mult === 2;
-      const cut = !bull && state.board?.playWinningThrow ? clipCut(pi.name) : null;
+      const cut = bull ? null : clipCut(pi.name); // 2D board too: the dart then lands on the 2D board
       await playClip(url, {
         endAt: cut,
         name: pi.name,

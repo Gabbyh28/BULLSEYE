@@ -8,6 +8,7 @@ const DB = 'bullseye-media';
 const STORE = 'clips';
 const key = (name) => String(name ?? '').trim().toLowerCase();
 const urls = new Map(); // name key -> object URL (or shipped URL)
+const ownCopy = new Set(); // name keys whose URL came from a video added by hand on this device
 let shipped = null; // name key -> { file, type, enc } for clips that ship with the site
 let known = new Set(); // name keys that have a clip on this device
 let sealed = null; // encrypted manifest (public site): { kdf, index }
@@ -135,18 +136,8 @@ export const hasOwnClip = (name) => known.has(key(name));
 export async function clipUrl(name) {
   const k = key(name);
   if (urls.has(k)) return urls.get(k);
-  if (known.has(k)) {
-    try {
-      const blob = await tx('readonly', (s) => s.get(k));
-      if (blob) {
-        const u = URL.createObjectURL(blob);
-        urls.set(k, u);
-        return u;
-      }
-    } catch {
-      /* fall through to shipped */
-    }
-  }
+  // The site's own (unlocked) video wins over one added by hand on this device:
+  // it is the up-to-date version and carries the cut point.
   const sh = shipped?.[k];
   if (sh && !sh.enc) {
     urls.set(k, sh.file);
@@ -155,20 +146,34 @@ export async function clipUrl(name) {
   if (sh?.enc && aesKey) {
     try {
       const res = await fetch(sh.file);
-      if (!res.ok) return null;
-      const plain = await open_(new Uint8Array(await res.arrayBuffer()));
-      const u = URL.createObjectURL(new Blob([plain], { type: sh.type }));
-      urls.set(k, u);
-      return u;
+      if (res.ok) {
+        const plain = await open_(new Uint8Array(await res.arrayBuffer()));
+        const u = URL.createObjectURL(new Blob([plain], { type: sh.type }));
+        urls.set(k, u);
+        return u;
+      }
     } catch {
-      return null;
+      /* fall back to this device's copy */
+    }
+  }
+  if (known.has(k)) {
+    try {
+      const blob = await tx('readonly', (s) => s.get(k));
+      if (blob) {
+        const u = URL.createObjectURL(blob);
+        urls.set(k, u);
+        ownCopy.add(k);
+        return u;
+      }
+    } catch {
+      /* no clip */
     }
   }
   return null;
 }
 
 /** Where the player's video should stop so the 3D board can land the dart in the real bed (null: play it all). */
-export const clipCut = (name) => shipped?.[key(name)]?.cut ?? null;
+export const clipCut = (name) => (ownCopy.has(key(name)) ? null : shipped?.[key(name)]?.cut ?? null);
 
 /** Fetch and decrypt a player's clip ahead of time, so the winning dart is not kept waiting. */
 export function prefetchClip(name) {
