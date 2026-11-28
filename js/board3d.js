@@ -1364,11 +1364,16 @@ export class Board3D {
       const FLIGHT = 3000;
       const HOLD = 1500;
       const RETURN = 1300;
-      // After a player's own video (which already chased the dart to the board), only the last
-      // moment of the flight plays: the dart lands in the exact winning bed, seen close up.
-      const t0 = performance.now() - (fromClip ? INTRO + RELEASE + FLIGHT * 0.86 : 0);
+      // After a player's own video: 'cut' means the video stopped mid-flight, so the 3D chase
+      // takes over for the last stretch and lands the dart in the real winning bed; 'full'
+      // means the video already showed it hitting (a bullseye), so only the landing is shown.
+      const skipTo = fromClip === 'cut' ? 0.5 : fromClip ? 0.86 : 0;
+      const t0 = performance.now() - (fromClip ? INTRO + RELEASE + FLIGHT * skipTo : 0);
       let last = performance.now();
-      if (fromClip) {
+      if (fromClip === 'cut') {
+        cine.pos.copy(HW).lerp(T, 0.5).add(new THREE.Vector3(side * 2.2, 0.62, 1.55));
+        cine.look.copy(HW).lerp(T, 0.65);
+      } else if (fromClip) {
         cine.pos.copy(T).add(new THREE.Vector3(side * 1.6, 0.5, 2.3));
         cine.look.copy(T);
       }

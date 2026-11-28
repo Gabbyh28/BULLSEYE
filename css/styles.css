@@ -2082,3 +2082,6 @@ html.in-game.tv .view-game { height: 100dvh; }
 .clips-ok { color: var(--good); font-weight: 700; font-size: .9rem; }
 .note-toast { position: fixed; left: 50%; bottom: max(24px, env(safe-area-inset-bottom, 0px)); z-index: 90; transform: translateX(-50%); padding: .7rem 1.1rem; border-radius: 999px; background: var(--surface-2); color: var(--text); border: 1px solid var(--line-2); box-shadow: var(--shadow); font-weight: 700; backdrop-filter: blur(12px); animation: wo-in .4s var(--ease) both; }
 .note-toast.out { opacity: 0; transition: opacity .4s; }
+/* hard cut from a player's video to the 3D chase: a quick white flash */
+.clip-stage.cut { animation: clip-cut .18s ease-out forwards; }
+@keyframes clip-cut { 0% { filter: brightness(1); opacity: 1; } 40% { filter: brightness(2.6); opacity: 1; } 100% { filter: brightness(3); opacity: 0; } }

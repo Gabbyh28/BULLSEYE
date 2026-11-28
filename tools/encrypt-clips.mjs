@@ -1,13 +1,17 @@
 // BULLSEYE — encrypt player intro videos for a public site.
 //
 // Usage (the password is read from the environment, never from the command line):
-//   CLIP_PASSWORD='your group password' node tools/encrypt-clips.mjs <out-dir> "<name>=<video.mp4>" ...
+//   CLIP_PASSWORD='your group password' node tools/encrypt-clips.mjs <out-dir> "<name>=<video.mp4>[@<cut>]" ...
+//
+// <cut> is the second at which the video stops, just before the dart reaches the
+// board, so the game can show it landing in the real winning bed. Without it
+// the whole video plays (it is also played in full when the winning dart is a bullseye).
 //
 // Writes <out-dir>/clips.json and <out-dir>/c1.bin, c2.bin, ... Every video is
 // encrypted with AES-256-GCM under a key derived from the password (PBKDF2-SHA256).
 // Even the list of names is encrypted, so the public files reveal nothing but
 // their sizes. The app asks for the password once per device to unlock them.
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { webcrypto as crypto } from 'node:crypto';
 
@@ -42,18 +46,38 @@ async function main() {
     process.exit(1);
   }
   mkdirSync(outDir, { recursive: true });
-  const salt = crypto.getRandomValues(new Uint8Array(16));
+  // Re-use the existing salt when the password is unchanged, so the key stays the same and
+  // devices that already unlocked the videos stay unlocked.
+  let salt = crypto.getRandomValues(new Uint8Array(16));
+  const old = join(outDir, 'clips.json');
+  if (existsSync(old)) {
+    const m = JSON.parse(readFileSync(old, 'utf8'));
+    const oldSalt = new Uint8Array(Buffer.from(m.kdf.salt, 'base64'));
+    const oldKey = await deriveKey(password, oldSalt, m.kdf.iterations);
+    const sealed = new Uint8Array(Buffer.from(m.index, 'base64'));
+    try {
+      await crypto.subtle.decrypt({ name: 'AES-GCM', iv: sealed.slice(0, 12) }, oldKey, sealed.slice(12));
+      salt = oldSalt;
+      console.log('same password: keeping the key, unlocked devices stay unlocked');
+    } catch {
+      if (!process.env.NEW_PASSWORD) {
+        console.error('This password does not match the existing videos. Set NEW_PASSWORD=1 to re-lock them with it (every device must unlock again).');
+        process.exit(1);
+      }
+    }
+  }
   const key = await deriveKey(password, salt);
   const index = {};
   let n = 0;
   for (const pair of pairs) {
     const at = pair.indexOf('=');
     const name = pair.slice(0, at).trim();
-    const file = pair.slice(at + 1);
+    const [file, cutRaw] = pair.slice(at + 1).split('@');
+    const cut = cutRaw ? Number(cutRaw) : null;
     const out = `c${++n}.bin`;
     writeFileSync(join(outDir, out), await seal(key, readFileSync(file)));
-    index[name] = { file: out, type: file.endsWith('.webm') ? 'video/webm' : 'video/mp4' };
-    console.log(`${name} -> ${out}`);
+    index[name] = { file: out, type: file.endsWith('.webm') ? 'video/webm' : 'video/mp4', ...(cut > 0 ? { cut } : {}) };
+    console.log(`${name} -> ${out}${cut > 0 ? ` (cut at ${cut}s)` : ''}`);
   }
   const manifest = {
     v: 1,

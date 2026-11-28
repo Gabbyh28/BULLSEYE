@@ -12,7 +12,7 @@ import { playWalkOn } from './walkon.js';
 import { FLIGHTS, BARRELS, drawFlight, drawDartPreview } from './dartstyle.js';
 import { PRESETS, WALLS, installTheme, expandTheme } from './themes.js';
 import { BADGES, badgeById, earnedBadges } from './achievements.js';
-import { initClips, hasClip, hasOwnClip, clipUrl, saveClip, removeClip, playClip, clipsLock, unlockClips, lockClips, prefetchClip } from './clips.js';
+import { initClips, hasClip, hasOwnClip, clipUrl, clipCut, saveClip, removeClip, playClip, clipsLock, unlockClips, lockClips, prefetchClip } from './clips.js';
 import { hostRoom, joinRoom, qrSvg, remoteUrl, remoteCodeFromHash } from './remote.js';
 
 const data = load();
@@ -1083,9 +1083,9 @@ function onDart(dart) {
     updateGame({ popDart: next.turn.length - 1 });
     const pi = thrower;
     sfx.whoosh();
-    winningSequence(pi, color, () => state.board
+    winningSequence(pi, color, dart, () => state.board
       .playWinningThrow(dart, {
-        fromClip: state.clipPlayed,
+        fromClip: state.clipMode,
         color,
         style,
         title: t('winningDart'),
@@ -1119,12 +1119,17 @@ function onDart(dart) {
 }
 
 /** The winning-dart sequence: the player's intro video if they have one, then the 3D throw (or the 2D fallback). */
-async function winningSequence(pi, color, throw3d, land2d) {
-  state.clipPlayed = false;
+async function winningSequence(pi, color, dart, throw3d, land2d) {
+  state.clipMode = false;
   try {
     const url = hasClip(pi.name) ? await clipUrl(pi.name) : null;
     if (url) {
+      // The video ends on a bullseye, so it only plays to the end when the winning dart really is one;
+      // otherwise it stops mid-flight and the 3D board lands the dart in the real bed.
+      const bull = dart.value === 25 && dart.mult === 2;
+      const cut = !bull && state.board?.playWinningThrow ? clipCut(pi.name) : null;
       await playClip(url, {
+        endAt: cut,
         name: pi.name,
         color,
         title: t('winningDart'),
@@ -1132,7 +1137,7 @@ async function winningSequence(pi, color, throw3d, land2d) {
         avatar: face(pi),
         onStart: () => setTimeout(() => sfx.crowd(0.7), 1500),
       });
-      state.clipPlayed = true;
+      state.clipMode = cut ? 'cut' : 'full';
     }
   } catch (e) {
     console.warn('intro clip', e);

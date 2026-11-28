@@ -26,7 +26,7 @@ async function open_(bytes) {
 async function readIndex() {
   const idx = JSON.parse(new TextDecoder().decode(await open_(fromB64(sealed.index))));
   shipped = {};
-  for (const [n, v] of Object.entries(idx)) if (v && /^c\d+\.bin$/.test(v.file)) shipped[key(n)] = { file: `players/${v.file}`, type: v.type === 'video/webm' ? 'video/webm' : 'video/mp4', enc: true };
+  for (const [n, v] of Object.entries(idx)) if (v && /^c\d+\.bin$/.test(v.file)) shipped[key(n)] = { file: `players/${v.file}`, type: v.type === 'video/webm' ? 'video/webm' : 'video/mp4', enc: true, cut: Number.isFinite(v.cut) && v.cut > 0 ? v.cut : null };
 }
 
 function open() {
@@ -167,6 +167,9 @@ export async function clipUrl(name) {
   return null;
 }
 
+/** Where the player's video should stop so the 3D board can land the dart in the real bed (null: play it all). */
+export const clipCut = (name) => shipped?.[key(name)]?.cut ?? null;
+
 /** Fetch and decrypt a player's clip ahead of time, so the winning dart is not kept waiting. */
 export function prefetchClip(name) {
   if (hasClip(name)) clipUrl(name).catch(() => {});
@@ -195,7 +198,7 @@ export async function removeClip(name) {
  * Play a clip full screen, broadcast style, with the player's name and a skip
  * button. Resolves when it ends, is skipped, or cannot play.
  */
-export function playClip(url, { name = '', color = '#f5c46b', title = '', skip = 'Skip', avatar = '', onStart } = {}) {
+export function playClip(url, { name = '', color = '#f5c46b', title = '', skip = 'Skip', avatar = '', onStart, endAt = null } = {}) {
   return new Promise((resolve) => {
     const esc = (v) => String(v).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
     const root = document.createElement('div');
@@ -209,28 +212,45 @@ export function playClip(url, { name = '', color = '#f5c46b', title = '', skip =
     document.body.appendChild(root);
     const v = root.querySelector('video');
     let done = false;
-    const finish = () => {
+    const finish = (cut = false) => {
       if (done) return;
       done = true;
+      if (cut === true) root.classList.add('cut'); // hard cut to the 3D shot, with a flash
       clearTimeout(guard);
       document.removeEventListener('keydown', onKey);
       root.classList.add('out');
-      setTimeout(() => root.remove(), 380);
+      setTimeout(() => root.remove(), cut === true ? 180 : 380);
       resolve();
     };
     const onKey = (e) => e.key === 'Escape' && finish();
     document.addEventListener('keydown', onKey);
-    root.querySelector('.cine-skip').addEventListener('click', finish);
-    v.addEventListener('ended', finish);
-    v.addEventListener('error', finish);
+    root.querySelector('.cine-skip').addEventListener('click', () => finish());
+    v.addEventListener('ended', () => finish());
+    v.addEventListener('error', () => finish());
+    // stop just before the dart reaches the board
+    if (endAt) {
+      // check every decoded frame where the browser supports it (exact), else every screen frame
+      const perFrame = typeof v.requestVideoFrameCallback === 'function';
+      const next = () => (perFrame ? v.requestVideoFrameCallback(watch) : requestAnimationFrame(watch));
+      const watch = (_now, meta) => {
+        if (done) return;
+        const t = meta?.mediaTime ?? v.currentTime;
+        // stop a frame early so the board never shows
+        if (t >= endAt - 0.05) {
+          v.pause();
+          finish(true);
+        } else next();
+      };
+      v.addEventListener('playing', next, { once: true });
+    }
     // never hang the game: give up if the clip will not start, and cap its length
-    let guard = setTimeout(finish, 4000);
+    let guard = setTimeout(() => finish(), 4000);
     v.addEventListener('playing', () => {
       clearTimeout(guard);
-      guard = setTimeout(finish, Math.min(12, (v.duration || 6) + 1) * 1000);
+      guard = setTimeout(() => finish(), Math.min(12, (endAt ?? v.duration ?? 6) + 1) * 1000);
       onStart?.();
     }, { once: true });
     v.src = url;
-    v.play().catch(finish);
+    v.play().catch(() => finish());
   });
 }
