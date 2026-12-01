@@ -200,7 +200,7 @@ function drawNumbers(ctx, S) {
   ctx.fillStyle = '#fff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `900 ${Math.round(27 * k)}px "Big Shoulders Display", "Rubik", Impact, sans-serif`;
+  ctx.font = `700 ${Math.round(24 * k)}px "Rubik", "Arial", "Helvetica Neue", sans-serif`;
   SECTORS.forEach((v, i) => {
     const a = (-90 + i * 18) * DEG;
     const r = 197 * k;
@@ -359,20 +359,66 @@ let SHARED = null;
 const shaftCache = new Map();
 const flightCache = new Map();
 
+/** Fine machining for metal parts: circumferential lathe marks crossed by a diamond knurl. */
+function knurlTexture() {
+  return canvasTex(256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, w, h);
+    // lathe marks running round the barrel (v runs along the dart)
+    for (let y = 0; y < h; y += 2) {
+      ctx.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,255,255'},${0.05 + Math.random() * 0.06})`;
+      ctx.fillRect(0, y, w, 1);
+    }
+    // diamond knurl
+    ctx.strokeStyle = 'rgba(0,0,0,.35)';
+    ctx.lineWidth = 1.4;
+    for (let x = -h; x < w + h; x += 9) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + h, h);
+      ctx.moveTo(x + h, 0);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+  }, { srgb: false, repeat: true });
+}
+
+/** Printed polyester: faint grain and a slightly darker printed edge. */
+function finishFlight(ctx, w, h) {
+  const img = ctx.getImageData(0, 0, w, h);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const n = (Math.random() - 0.5) * 14;
+    d[i] = Math.max(0, Math.min(255, d[i] + n));
+    d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + n));
+    d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + n));
+  }
+  ctx.putImageData(img, 0, 0);
+  ctx.strokeStyle = 'rgba(0,0,0,.35)';
+  ctx.lineWidth = Math.max(2, w * 0.035);
+  ctx.strokeRect(0, 0, w, h);
+}
+
 function shared() {
   if (SHARED) return SHARED;
   const point = new THREE.LatheGeometry(
-    [new THREE.Vector2(0, 0), new THREE.Vector2(0.0045, 0.02), new THREE.Vector2(0.0105, 0.07), new THREE.Vector2(0.0115, 0.3)],
-    12,
+    [new THREE.Vector2(0, 0), new THREE.Vector2(0.0035, 0.012), new THREE.Vector2(0.0085, 0.05), new THREE.Vector2(0.0105, 0.16), new THREE.Vector2(0.0112, 0.3)],
+    18,
   );
-  const prof = [new THREE.Vector2(0.0115, 0.3), new THREE.Vector2(0.028, 0.34)];
-  for (let y = 0.36; y < 0.76; y += 0.032) {
-    prof.push(new THREE.Vector2(0.034, y), new THREE.Vector2(0.034, y + 0.02), new THREE.Vector2(0.03, y + 0.026));
+  // tungsten barrel: a tapered nose, machined rings with sharp shoulders, and a stepped back end
+  const prof = [new THREE.Vector2(0.0112, 0.3), new THREE.Vector2(0.022, 0.318), new THREE.Vector2(0.03, 0.345)];
+  for (let y = 0.36; y < 0.74; y += 0.024) {
+    prof.push(new THREE.Vector2(0.0345, y), new THREE.Vector2(0.0345, y + 0.014), new THREE.Vector2(0.0305, y + 0.017), new THREE.Vector2(0.0305, y + 0.021));
   }
-  prof.push(new THREE.Vector2(0.032, 0.78), new THREE.Vector2(0.018, 0.82), new THREE.Vector2(0.012, 0.83));
-  const barrel = new THREE.LatheGeometry(prof, 20);
-  const shaft = new THREE.CylinderGeometry(0.012, 0.0125, 0.42, 10);
+  prof.push(new THREE.Vector2(0.033, 0.75), new THREE.Vector2(0.033, 0.78), new THREE.Vector2(0.024, 0.805), new THREE.Vector2(0.0145, 0.815), new THREE.Vector2(0.0145, 0.83));
+  const barrel = new THREE.LatheGeometry(prof, 36);
+  const shaft = new THREE.CylinderGeometry(0.0118, 0.0128, 0.42, 20);
   shaft.translate(0, 1.04, 0);
+  // threaded collar where the shaft screws into the barrel
+  const collar = new THREE.CylinderGeometry(0.0155, 0.0155, 0.03, 20);
+  collar.translate(0, 0.845, 0);
+  const knurl = knurlTexture();
+  knurl.repeat.set(3, 10);
   const shape = new THREE.Shape();
   shape.moveTo(0.012, 1.1);
   shape.lineTo(0.17, 1.34);
@@ -387,9 +433,12 @@ function shared() {
     point,
     barrel,
     shaft,
+    collar,
     flight,
-    steel: new THREE.MeshStandardMaterial({ color: '#d7dde3', metalness: 1, roughness: 0.18 }),
-    tungsten: new THREE.MeshStandardMaterial({ color: '#8d959e', metalness: 1, roughness: 0.32 }),
+    knurl,
+    steel: new THREE.MeshStandardMaterial({ color: '#d9dee3', metalness: 1, roughness: 0.22, bumpMap: knurl, bumpScale: 0.15 }),
+    tungsten: new THREE.MeshStandardMaterial({ color: '#8a929b', metalness: 1, roughness: 0.36, bumpMap: knurl, bumpScale: 0.6 }),
+    collarMat: new THREE.MeshStandardMaterial({ color: '#2a2d31', metalness: 0.9, roughness: 0.3 }),
   };
   return SHARED;
 }
@@ -406,17 +455,24 @@ function buildDart(color, style) {
   const bk = BARRELS[style.barrel] ? style.barrel : 'silver';
   if (!barrelCache.has(bk)) {
     const b = BARRELS[bk];
-    barrelCache.set(bk, bk === 'silver' ? S.tungsten : new THREE.MeshStandardMaterial({ color: b.color, metalness: b.metalness, roughness: b.roughness }));
+    barrelCache.set(bk, bk === 'silver' ? S.tungsten : new THREE.MeshStandardMaterial({ color: b.color, metalness: b.metalness, roughness: b.roughness + 0.04, bumpMap: S.knurl, bumpScale: 0.6 }));
   }
   color = fc;
-  if (!shaftCache.has(color)) shaftCache.set(color, new THREE.MeshStandardMaterial({ color: shade(color, -60), metalness: 0.85, roughness: 0.28 }));
+  // anodised aluminium shaft with a clear coat
+  if (!shaftCache.has(color)) shaftCache.set(color, new THREE.MeshPhysicalMaterial({ color: shade(color, -70), metalness: 0.85, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.12 }));
   if (!flightCache.has(fkey)) {
     flightCache.set(
       fkey,
-      new THREE.MeshStandardMaterial({
-        map: canvasTex(128, 256, (ctx, w, h) => drawFlight(ctx, w, h, fc, pattern)),
-        roughness: 0.4,
+      // printed polyester flight with a glossy laminate
+      new THREE.MeshPhysicalMaterial({
+        map: canvasTex(256, 512, (ctx, w, h) => {
+          drawFlight(ctx, w, h, fc, pattern);
+          finishFlight(ctx, w, h);
+        }),
+        roughness: 0.55,
         metalness: 0,
+        clearcoat: 1,
+        clearcoatRoughness: 0.18,
         side: THREE.DoubleSide,
       }),
     );
@@ -425,6 +481,7 @@ function buildDart(color, style) {
   g.add(new THREE.Mesh(S.point, S.steel));
   g.add(new THREE.Mesh(S.barrel, barrelCache.get(bk)));
   g.add(new THREE.Mesh(S.shaft, shaftCache.get(color)));
+  g.add(new THREE.Mesh(S.collar, S.collarMat));
   const flights = new THREE.Group();
   for (let k = 0; k < 4; k++) {
     const m = new THREE.Mesh(S.flight, flightCache.get(fkey));

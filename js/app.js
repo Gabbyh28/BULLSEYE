@@ -4,7 +4,7 @@ import {
   nextTurn, commitLeg, activePlayer, currentThrower, targetsFor, aroundTarget, activeBracketMatch, legsTarget, setsTarget,
 } from './engine.js';
 import { Board, BOARD_SKINS } from './board.js';
-import { sfx, say, confetti, callout, configureFx, haptic, unlockSpeech, voiceStatus, voiceChoices, loadClip, fireworks, winnerBanner, pyro } from './fx.js';
+import { sfx, say, confetti, callout, configureFx, haptic, unlockSpeech, voiceStatus, voiceChoices, loadClip, winnerBanner, pyro } from './fx.js';
 import { load, save, flush, recordLeg, recordMatch, resetStats, exportBackup, readBackup, restoreBackup, photoKey, rivalry, cleanTheme, doublesReport, grantBadges } from './storage.js';
 import { t, setLang, getLang } from './i18n.js';
 import { call180, callTurnScore, callBust, callGameShot, callUpNext, callIntro, callVersus, callGameOn, callRivalry } from './caller.js';
@@ -1172,8 +1172,7 @@ function celebrate(events, after, player) {
   const names = winners.map((w) => w.name).join(' & ');
   const label = has('shanghai') ? t('shanghaiCall') : has('checkout') ? `${t('gameShot')} · ${record.startScore}` : t('winner');
   sfx.fanfare(true);
-  confetti(240);
-  fireworks(4600);
+  confetti(260); // an arena celebrates with confetti cannons and stage pyro (below), not fireworks
   winnerBanner({ name: names, label, color: winners[0]?.color, avatar: winners.length === 1 ? face(winners[0]) : '🏆', duration: 3400 });
   let matchOver = true;
   try {

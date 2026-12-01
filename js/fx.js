@@ -349,65 +349,101 @@ export function say(text, { interrupt = false, force = false, rate = 1, pitch = 
   }
 }
 
-/* ── Confetti ── */
+/* ── Confetti: ticker tape from the arena's confetti cannons ── */
 let canvas = null;
 let parts = [];
 let raf = 0;
+let lastT = 0;
 
-export function confetti(amount = 160, colors) {
+// metallic foil and paper, as fired in real arenas
+const FOIL = [
+  [212, 175, 55],
+  [238, 208, 110],
+  [192, 192, 200],
+  [232, 232, 238],
+  [255, 255, 255],
+];
+
+/**
+ * Strips of foil and paper blasted up from two cannons, then fluttering down:
+ * each strip spins as it falls, so its face catches the light and flashes.
+ */
+export function confetti(amount = 160) {
   if (document.documentElement.dataset.motion === 'off') return;
   if (!canvas) {
     canvas = document.createElement('canvas');
     canvas.className = 'confetti';
     document.body.appendChild(canvas);
   }
-  const css = getComputedStyle(document.documentElement);
-  const palette = colors ?? [css.getPropertyValue('--accent'), css.getPropertyValue('--accent-2'), '#ffffff', css.getPropertyValue('--hot')].map((s) => s.trim() || '#fff');
-  const w = (canvas.width = innerWidth * devicePixelRatio);
-  const h = (canvas.height = innerHeight * devicePixelRatio);
-  for (let i = 0; i < amount; i++) {
-    const side = i % 2 ? 1 : -1;
+  const phone = matchMedia?.('(pointer: coarse)').matches;
+  const dpr = Math.min(phone ? 1.5 : 2, devicePixelRatio || 1);
+  const w = (canvas.width = innerWidth * dpr);
+  const h = (canvas.height = innerHeight * dpr);
+  canvas.dataset.dpr = dpr;
+  const n = phone ? Math.round(amount * 0.6) : amount;
+  for (let i = 0; i < n; i++) {
+    const base = FOIL[Math.floor(Math.random() * FOIL.length)];
+    // most drift down from ceiling cannons across the whole stage; the rest are
+    // blasted up from two floor cannons, fanning wide
+    const ceiling = i % 5 < 3;
+    const left = i % 2 === 0;
+    const x = ceiling ? Math.random() * w : left ? w * 0.06 : w * 0.94;
+    const y = ceiling ? -40 * dpr - Math.random() * h * 0.6 : h * 1.02;
     parts.push({
-      x: side > 0 ? w * 0.1 : w * 0.9,
-      y: h * 0.75,
-      vx: (side > 0 ? 1 : -1) * (6 + Math.random() * 14) * devicePixelRatio,
-      vy: -(14 + Math.random() * 16) * devicePixelRatio,
-      r: Math.random() * Math.PI,
-      vr: (Math.random() - 0.5) * 0.35,
-      s: (5 + Math.random() * 7) * devicePixelRatio,
-      c: palette[i % palette.length],
+      x,
+      y,
+      vx: ceiling ? (Math.random() - 0.5) * 120 * dpr : (left ? 1 : -1) * (300 + Math.random() * 1700) * dpr,
+      vy: ceiling ? 60 * dpr * Math.random() : -(h * (1.6 + Math.random() * 1.4)),
+      w: (5 + Math.random() * 4) * dpr,
+      l: (14 + Math.random() * 16) * dpr,
+      a: Math.random() * Math.PI * 2,
+      va: (Math.random() - 0.5) * 7,
+      flip: Math.random() * Math.PI * 2,
+      vflip: 5 + Math.random() * 9,
+      sway: Math.random() * Math.PI * 2,
+      base,
       life: 1,
-      shape: Math.random() < 0.3 ? 'circle' : 'rect',
     });
   }
-  if (!raf) loop();
+  if (!raf) {
+    lastT = performance.now();
+    raf = requestAnimationFrame(loop);
+  }
 }
 
-function loop() {
+function loop(now) {
   const c = canvas.getContext('2d');
+  const dpr = +canvas.dataset.dpr || 1;
+  const dt = Math.min(0.05, (now - lastT) / 1000);
+  lastT = now;
   c.clearRect(0, 0, canvas.width, canvas.height);
-  const g = 0.45 * devicePixelRatio;
-  parts = parts.filter((p) => p.y < canvas.height + 40 && p.life > 0);
-  for (const p of parts) {
-    p.vy += g;
-    p.vx *= 0.985;
-    p.vy *= 0.985;
-    p.x += p.vx;
-    p.y += p.vy;
-    p.r += p.vr;
-    p.life -= 0.004;
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i];
+    // strong air drag: blasted up fast, then they float down slowly at ~1.5 m/s
+    const drag = Math.exp(-2.6 * dt);
+    p.vx *= drag;
+    p.vy = (p.vy + 900 * dpr * dt) * drag; // gravity against air drag: settles at ~350px/s
+    p.sway += dt * 2.2;
+    p.x += (p.vx + Math.sin(p.sway) * 40 * dpr) * dt;
+    p.y += p.vy * dt;
+    p.a += p.va * dt;
+    p.flip += p.vflip * dt;
+    if (p.y > canvas.height + 40 || (p.life -= dt / 9) <= 0) {
+      parts[i] = parts[parts.length - 1];
+      parts.pop();
+      continue;
+    }
+    // the face catches the light as it turns: brightness follows the flip angle
+    const f = Math.cos(p.flip);
+    const lit = 0.45 + 0.55 * Math.abs(f) + (Math.abs(f) > 0.93 ? 0.35 : 0);
+    const [r, g, b] = p.base;
     c.save();
     c.translate(p.x, p.y);
-    c.rotate(p.r);
-    c.globalAlpha = Math.min(1, p.life * 2);
-    c.fillStyle = p.c;
-    if (p.shape === 'circle') {
-      c.beginPath();
-      c.arc(0, 0, p.s / 2.4, 0, Math.PI * 2);
-      c.fill();
-    } else {
-      c.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2 * Math.abs(Math.cos(p.r * 2)) + 1);
-    }
+    c.rotate(p.a);
+    c.scale(1, Math.max(0.08, Math.abs(f)));
+    c.fillStyle = `rgb(${Math.min(255, r * lit)},${Math.min(255, g * lit)},${Math.min(255, b * lit)})`;
+    c.globalAlpha = Math.min(1, p.life * 3);
+    c.fillRect(-p.l / 2, -p.w / 2, p.l, p.w);
     c.restore();
   }
   if (parts.length) raf = requestAnimationFrame(loop);
