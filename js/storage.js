@@ -5,7 +5,7 @@ import { BADGE_IDS } from './achievements.js';
 const KEY = 'bullseye:v1';
 
 const defaults = () => ({
-  prefs: { theme: 'championship', lang: null, sound: true, voice: true, autoNext: true, motion: 'on', quality: 'high', commentary: 'classic', input: 'board', walkOn: true, voiceName: {}, customTheme: null },
+  prefs: { theme: 'championship', lang: null, sound: true, voice: true, autoNext: true, motion: 'on', quality: 'high', commentary: 'classic', broadcast: true, input: 'board', walkOn: true, voiceName: {}, customTheme: null },
   config: { mode: '501', doubleOut: true, format: 'single', legs: 3, sets: 1, teams: false },
   roster: [],
   photos: {},

@@ -15,6 +15,7 @@ import { BADGES, badgeById, earnedBadges } from './achievements.js';
 import { createLeague, applyResult, leagueTable, playerOfMonth, fixturesLeft, seasonDone } from './league.js';
 import { initClips, hasClip, hasOwnClip, clipUrl, clipCut, saveClip, removeClip, playClip, clipsLock, unlockClips, lockClips, prefetchClip } from './clips.js';
 import { hostRoom, joinRoom, qrSvg, remoteUrl, remoteCodeFromHash } from './remote.js';
+import { scorebug, playerCard, stinger, legStats, legNumbers } from './broadcast.js';
 import { CAL_POINTS, DartDetector, calibrate as calibrateCam, openCamera, watchVideo, drawRings } from './camscore.js';
 import { PERSONALITIES, line as commentLine, turnMoment, checkoutMoment, startMoment, endMoment } from './commentary.js';
 
@@ -1304,10 +1305,117 @@ function announceTurn() {
   const require = isX01(L.mode) && p.score <= 170 && checkout(p.score, 3, L.doubleOut) ? p.score : 0;
   callUpNext({ require, lang: getLang() });
   const m = match();
+  if (broadcastOn()) {
+    const key = `${m.started}:${m.legNo}`;
+    if (m.history.length && !L.turns.length && state.stungLeg !== key) {
+      state.stungLeg = key;
+      const units = L.players.map((x) => pinfo(x.pid));
+      const sets = setsTarget(m.config) > 1;
+      const setNo = Object.values(m.setWins ?? {}).reduce((a, b) => a + b, 0) + 1;
+      stinger({
+        title: `${sets ? `${t('set')} ${setNo} · ` : ''}${t('leg')} ${m.legNo}`,
+        sub: units.length <= 4 ? units.map((u) => `${u.name} ${m.legWins[u.id] ?? 0}`).join('  ·  ') : '',
+        colors: units.slice(0, 2).map((u) => u.color),
+      }).then(() => showPlayerCard());
+      sfx.whoosh();
+    } else setTimeout(showPlayerCard, 150);
+  }
   if (!m.history.length && !L.turns.length && state.openedMatch !== m.started) {
     state.openedMatch = m.started;
     setTimeout(() => commentate(openingMoment(m), { force: true }), 700);
   }
+}
+
+/* ───────────────────────── TV broadcast graphics ───────────────────────── */
+
+const broadcastOn = () => prefs.broadcast !== false;
+
+/** A player's turns across the whole match so far (finished legs and this one), for the player card. */
+function matchTurns(pid) {
+  const done = (match().legLog ?? []).flatMap((l) => l.turns);
+  return [...done, ...leg().turns].filter((x) => (x.thrower ?? x.pid) === pid);
+}
+
+/** The score bug: every player, legs and sets, the darts of this turn and the route home. */
+function renderBug() {
+  const stage = $('.stage');
+  if (!stage) return;
+  if (!broadcastOn()) {
+    stage.querySelector('.bc-bug')?.remove();
+    return;
+  }
+  const L = leg();
+  const m = match();
+  const cur = activePlayer(L);
+  const value = (p) => (L.mode === 'around' ? (p.progress > 21 ? '✓' : aroundTarget(p.progress) === 25 ? 'BULL' : aroundTarget(p.progress)) : L.mode === 'killer' ? p.lives : p.score);
+  const route = isX01(L.mode) && !L.turnDone && !L.winners && cur.score <= 170 ? checkout(cur.score, 3 - L.turn.length, L.doubleOut) : null;
+  scorebug(stage, {
+    title: modeTitle(L.mode),
+    legsLabel: m.config.format === 'single' ? '' : `${t('leg')} ${m.legNo}${legsTarget(m.config) > 1 ? ` · ${t('bcFirstTo', { n: legsTarget(m.config) })}` : ''}`,
+    showLegs: m.config.format !== 'single',
+    showSets: setsTarget(m.config) > 1,
+    routeLabel: t('checkout'),
+    route,
+    players: L.players.map((p) => {
+      const pi = pinfo(p.pid);
+      return { id: p.pid, name: pi.name, color: pi.color, face: face(pi), score: value(p), legs: m.legWins[p.pid] ?? 0, sets: m.setWins?.[p.pid] ?? 0, active: p === cur && !L.winners, darts: p === cur ? L.turn.map((d) => d.label) : [] };
+    }),
+  });
+}
+
+/** The lower-third for the player stepping up. */
+function showPlayerCard() {
+  const L = leg();
+  if (!L || L.winners || L.turn.length || state.view !== 'game' || !broadcastOn()) return;
+  const p = activePlayer(L);
+  const unit = pinfo(p.pid);
+  const thr = throwerInfo(L);
+  const turns = matchTurns(currentThrower(L));
+  const darts = turns.reduce((s, x) => s + x.darts.length, 0);
+  const pts = turns.reduce((s, x) => s + x.counted, 0);
+  const x01 = isX01(L.mode);
+  const stats = [];
+  if (x01 && darts) stats.push([t('bcAvg'), ((pts / darts) * 3).toFixed(1)]);
+  const t180 = turns.filter((x) => x.counted === 180).length;
+  if (x01 && t180) stats.push(['180s', t180]);
+  if (match().config.format !== 'single') stats.push([t('legs'), match().legWins[p.pid] ?? 0]);
+  const finish = x01 && p.score <= 170 && checkout(p.score, 3, L.doubleOut);
+  playerCard($('.stage'), {
+    name: thr.name,
+    face: face(thr),
+    color: unit.color,
+    kicker: unit.mates ? unit.name : t('bcOnOche'),
+    big: x01 ? p.score : null,
+    bigLabel: finish ? t('bcRequires') : t('bcScore'),
+    stats,
+  });
+}
+
+/** After a leg: the broadcast stats breakdown (X01). */
+function showLegStatsGraphic() {
+  const L = leg();
+  const m = match();
+  const players = L.players.map((p) => ({ ...pinfo(p.pid), pid: p.pid }));
+  const nums = players.map((p) => legNumbers(L.turns, p.pid));
+  const winner = players.find((p) => L.winners.includes(p.pid));
+  const wn = nums[players.indexOf(winner)];
+  return legStats(
+    {
+      title: winner ? t('bcLegTo', { n: m.legNo, name: `\u2068${winner.name}\u2069` }) : `${t('leg')} ${m.legNo}`,
+      sub: winner && wn?.darts ? t('bcInDarts', { n: wn.darts }) : '',
+      players: players.map((p) => ({ name: p.name, face: face(p), color: p.color, winner: L.winners.includes(p.pid) })),
+      rows: [
+        { label: t('bcAvg'), values: nums.map((x) => x.avg), fmt: (v) => v.toFixed(1) },
+        { label: t('bcDarts'), values: nums.map((x) => x.darts), plain: true },
+        { label: '180s', values: nums.map((x) => x.t180) },
+        { label: '140+', values: nums.map((x) => x.t140) },
+        { label: '100+', values: nums.map((x) => x.t100) },
+        { label: t('bcBest'), values: nums.map((x) => x.best) },
+        { label: t('bcCheckout'), values: nums.map((x) => x.checkout) },
+      ],
+    },
+    { continueLabel: t('bcContinue') },
+  );
 }
 
 /* ───────────────────────── the commentator ───────────────────────── */
@@ -1435,6 +1543,7 @@ function updateGame(opts = {}) {
   renderKeypad();
   renderScores();
   renderFeed();
+  renderBug();
   persistUndo();
   state.room?.broadcast(remoteState());
 }
@@ -2549,7 +2658,12 @@ function bindWorm() {
 
 function showResult() {
   const m = match();
-  if (!m || !leg().winners || $('.modal.open')) return;
+  if (!m || !leg().winners || $('.modal.open') || $('.bc-stats')) return;
+  const statsKey = `${m.started}:${m.legNo}`;
+  if (broadcastOn() && isX01(leg().mode) && state.statsShown !== statsKey && state.view === 'game') {
+    state.statsShown = statsKey;
+    return showLegStatsGraphic().then(showResult);
+  }
   const { match: next, outcome } = commitLeg(m);
   // badges are only worked out here and saved when the result is accepted, so undo takes them back
   let badges = [];
@@ -2688,7 +2802,7 @@ function onResultClick(e) {
     sfx.turn();
     const p = throwerInfo();
     const unit = pinfo(activePlayer(leg()).pid);
-    toast(`<span class="toast-av" style="--pc:${p.color}">${face(p)}</span><span><small>${unit.team ? esc(unit.name) : t('upNext')}</small><b>${esc(p.name)}</b></span>`);
+    if (!broadcastOn()) toast(`<span class="toast-av" style="--pc:${p.color}">${face(p)}</span><span><small>${unit.team ? esc(unit.name) : t('upNext')}</small><b>${esc(p.name)}</b></span>`);
     announceTurn();
   } else if (a === 'rematch') {
     const rm = data.match;
@@ -2794,6 +2908,7 @@ function openSettings() {
       ${row('autoNext', t('autoNext'))}
       ${row('motion', t('motion'))}
       ${row('walkOn', t('walkOnSetting'))}
+      ${row('broadcast', t('broadcastSetting'))}
       ${row('quality', t('quality'))}
       ${prefs.quality === 'high' ? `<div class="field clips-field"><span class="label">${icon('board')} ${t('freshBoardHint')}</span><button class="btn ghost sm" data-fresh-board>${t('freshBoard')}</button></div>` : ''}
       ${clipsLock().available ? `<div class="field clips-field"><span class="label">${icon('film')} ${t('clipsTitle')}</span>
@@ -2829,6 +2944,10 @@ function openSettings() {
     save();
     applyPrefs();
     if (k === 'quality' && state.view !== 'stats') go(state.view);
+    if (k === 'broadcast' && state.view === 'game') {
+      if (!v) document.querySelectorAll('.bc-card').forEach((n) => n.remove());
+      updateGame();
+    }
   };
   const prev = root.onclick;
   root.onclick = (e) => {
