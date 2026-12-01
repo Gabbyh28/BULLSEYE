@@ -4,7 +4,7 @@ import {
   nextTurn, commitLeg, activePlayer, currentThrower, targetsFor, aroundTarget, activeBracketMatch, legsTarget, setsTarget,
 } from './engine.js';
 import { Board, BOARD_SKINS } from './board.js';
-import { sfx, say, confetti, callout, configureFx, haptic, unlockSpeech, voiceStatus, voiceChoices, loadClip, fireworks, winnerBanner } from './fx.js';
+import { sfx, say, confetti, callout, configureFx, haptic, unlockSpeech, voiceStatus, voiceChoices, loadClip, fireworks, winnerBanner, pyro } from './fx.js';
 import { load, save, flush, recordLeg, recordMatch, resetStats, exportBackup, readBackup, restoreBackup, photoKey, rivalry, cleanTheme, doublesReport, grantBadges } from './storage.js';
 import { t, setLang, getLang } from './i18n.js';
 import { call180, callTurnScore, callBust, callGameShot, callUpNext, callIntro, callVersus, callGameOn, callRivalry } from './caller.js';
@@ -12,6 +12,7 @@ import { playWalkOn } from './walkon.js';
 import { FLIGHTS, BARRELS, drawFlight, drawDartPreview } from './dartstyle.js';
 import { PRESETS, WALLS, installTheme, expandTheme } from './themes.js';
 import { BADGES, badgeById, earnedBadges } from './achievements.js';
+import { createLeague, applyResult, leagueTable, playerOfMonth, fixturesLeft, seasonDone } from './league.js';
 import { initClips, hasClip, hasOwnClip, clipUrl, clipCut, saveClip, removeClip, playClip, clipsLock, unlockClips, lockClips, prefetchClip } from './clips.js';
 import { hostRoom, joinRoom, qrSvg, remoteUrl, remoteCodeFromHash } from './remote.js';
 
@@ -148,6 +149,7 @@ function renderTopbar() {
     </button>
     <nav class="nav" aria-label="main">
       <button data-go="lobby" class="${state.view !== 'stats' ? 'active' : ''}">${t('navPlay')}</button>
+      <button data-go="league" class="${state.view === 'league' ? 'active' : ''}">${t('navLeague')}</button>
       <button data-go="stats" class="${state.view === 'stats' ? 'active' : ''}">${t('navStats')}</button>
     </nav>
     <div class="top-tools">
@@ -250,6 +252,7 @@ function go(view) {
   if (view === 'lobby') renderLobby(main);
   else if (view === 'game') renderGame(main);
   else if (view === 'stats') renderStats(main);
+  else if (view === 'league') renderLeague(main);
   else if (view === 'report') renderReport(main);
   renderTopbar();
   window.scrollTo(0, 0);
@@ -351,7 +354,7 @@ function renderLobby(main) {
     if (state.demo.darts.length >= 3) state.demo.clearDarts();
     const pick = [[20, 3], [20, 3], [20, 1], [19, 3], [25, 2], [20, 3], [5, 1], [1, 1]][Math.floor(Math.random() * 8)];
     const p = randomPointFor(...pick);
-    state.demo.addDart(makeDart(pick[0], pick[1], p.x, p.y), { color: COLORS[Math.floor(Math.random() * 4)], index: state.demo.darts.length });
+    state.demo.addDart(makeDart(pick[0], pick[1], p.x, p.y), { color: COLORS[Math.floor(Math.random() * 4)], index: state.demo.darts.length, mark: false });
   };
   if (prefs.motion !== 'off' && !small) {
     setTimeout(demoThrow, 900);
@@ -542,6 +545,7 @@ function updateSummary() {
   if (c.format === 'tournament') parts.push(t('fmtTournament'));
   if (teamsOn()) parts.push(t('teamsOf', { n: data.roster.length / 2 }));
   else parts.push(`${data.roster.length} ${data.roster.length === 1 ? t('player') : t('players')}`);
+  if (pendingFixture(data.roster.map((p) => p.name))) parts.push(`🏆 ${t('leagueGame')}`);
   const txt = parts.join(' · ');
   ['#summary', '#summary2'].forEach((sel) => $(sel) && ($(sel).textContent = txt));
 }
@@ -996,6 +1000,7 @@ function renderGame(main) {
       <div class="matchbar" id="matchbar"></div>
       <div class="stage">
         <div class="stage-light"></div>
+        <div class="stage-sweep" aria-hidden="true"><i></i><i></i><i></i></div>
         <div class="board-wrap">
           <div class="board-host" id="game-board"></div>
           <div class="callouts" id="callouts" aria-live="assertive"></div>
@@ -1056,7 +1061,9 @@ function onGameClick(e) {
 
 function manualDart(v, m) {
   const p = randomPointFor(v, m);
-  return makeDart(v, m, p.x, p.y);
+  const d = makeDart(v, m, p.x, p.y);
+  if (!v) d.keyed = true; // a miss entered by button may be shown bouncing out
+  return d;
 }
 
 function onDart(dart) {
@@ -1066,6 +1073,10 @@ function onDart(dart) {
   clearTimeout(state.autoTimer);
   state.undo.push(clone(m));
   if (state.undo.length > 300) state.undo.shift();
+  // Some misses entered by button bounce off a wire on the 3D board instead of sticking
+  // in the number ring. The score is a miss either way.
+  const bounce = !dart.value && dart.keyed && !!state.board?.bounceOut && prefs.motion !== 'off' && Math.random() < 0.5;
+  if (bounce) dart.x = dart.y = null;
   const before = leg();
   const player = activePlayer(before);
   const { leg: next, events } = throwDart(before, dart);
@@ -1111,8 +1122,12 @@ function onDart(dart) {
     return;
   }
 
-  state.board.addDart(dart, { color, index: next.turn.length - 1, style });
-  hitSound();
+  if (bounce) {
+    state.board.bounceOut({ color, style, onHit: () => (sfx.clack(), haptic(15)) });
+  } else {
+    state.board.addDart(dart, { color, index: next.turn.length - 1, style });
+    hitSound();
+  }
   haptic(dart.mult >= 2 ? 20 : 10);
   updateGame({ popDart: next.turn.length - 1 });
   handleEvents(events, before, next, player);
@@ -1167,6 +1182,7 @@ function celebrate(events, after, player) {
     /* preview only */
   }
   callGameShot({ names, matchOver, checkout: has('checkout') ? record.startScore : 0, lang: getLang() });
+  if (matchOver) setTimeout(() => pyro(3800), 350);
   state.board?.bigMoment?.('win', winners[0]?.color);
 }
 
@@ -1194,6 +1210,20 @@ function handleEvents(events, before, after, player) {
       confetti(220);
       call180(getLang());
       bigMoment('max', pinfo(player.pid).color);
+      if (state.board?.playBulletTime && prefs.motion !== 'off') {
+        // C. bullet time: hold the game while the camera circles the three darts
+        clearTimeout(state.autoTimer);
+        state.cinematic = true;
+        const thr = pinfo(record?.thrower ?? player.pid) ?? pinfo(player.pid);
+        setTimeout(() => {
+          state.board
+            .playBulletTime({ title: '180', name: thr.name, color: pinfo(player.pid).color, avatar: face(thr), skip: t('skip'), detail: t('bulletDetail') })
+            .then(() => {
+              state.cinematic = false;
+              if (prefs.autoNext && leg()?.turnDone && !leg().winners) state.autoTimer = setTimeout(() => advance(), 700);
+            });
+        }, 900);
+      }
     }, 260);
   } else if (has('ton') && record) {
     setTimeout(() => {
@@ -1238,12 +1268,22 @@ function advance(silent = false) {
   save();
   updateGame();
   sfx.turn();
+  sweepStage();
   if (!silent) {
     const p = throwerInfo();
     const unit = pinfo(activePlayer(leg()).pid);
     toast(`<span class="toast-av" style="--pc:${p.color}">${face(p)}</span><span><small>${unit.team ? esc(unit.name) : t('upNext')}</small><b>${esc(p.name)}</b></span>`);
   }
   announceTurn();
+}
+
+/** Spotlight beams sweep across the stage, as the arena lights do between turns. */
+function sweepStage() {
+  const s = $('.stage-sweep');
+  if (!s || prefs.motion === 'off') return;
+  s.classList.remove('go');
+  void s.offsetWidth;
+  s.classList.add('go');
 }
 
 /** Caller line before every turn: the player's name, plus what they need in X01. */
@@ -2273,6 +2313,7 @@ function commitPending() {
   if (p.outcome.type === 'match' || p.outcome.type === 'tournament') {
     recordMatch(old, p.outcome.winners, p.outcome.type === 'tournament' ? p.next.bracket : null);
     data.lastReport = reportFromMatch(p.next, p.outcome.winners);
+    recordLeagueGame(old, p);
     state.reportLeg = 0;
   }
   data.match = p.next;
@@ -2400,6 +2441,7 @@ function openSettings() {
       ${row('motion', t('motion'))}
       ${row('walkOn', t('walkOnSetting'))}
       ${row('quality', t('quality'))}
+      ${prefs.quality === 'high' ? `<div class="field clips-field"><span class="label">${icon('board')} ${t('freshBoardHint')}</span><button class="btn ghost sm" data-fresh-board>${t('freshBoard')}</button></div>` : ''}
       ${clipsLock().available ? `<div class="field clips-field"><span class="label">${icon('film')} ${t('clipsTitle')}</span>
         ${clipsLock().locked
           ? `<button class="btn ghost sm" data-unlock-open>${icon('lock')} ${t('clipsUnlock')}</button>`
@@ -2436,6 +2478,16 @@ function openSettings() {
       return;
     }
     if (e.target.closest('[data-unlock-open]')) return openUnlock();
+    if (e.target.closest('[data-fresh-board]')) {
+      try {
+        localStorage.removeItem('bullseye:holes');
+      } catch {
+        /* ignore */
+      }
+      [state.board, state.demo].forEach((b) => b?.clearHoles?.());
+      toastNote(`✓ ${t('freshBoard')}`);
+      return;
+    }
     if (e.target.closest('[data-clips-lock]')) {
       lockClips();
       closeModal();
@@ -2593,6 +2645,199 @@ function renderStats(main) {
           b.classList.remove('armed');
         }, 4000);
       }
+    }
+  };
+}
+
+/* ───────────────────────── league ───────────────────────── */
+
+/** The next unplayed league game between exactly these two players, if any. */
+function pendingFixture(names) {
+  const lg = data.league;
+  if (!lg || names.length !== 2) return null;
+  const [x, y] = names.map((n) => n.trim().toLowerCase());
+  return fixturesLeft(lg).find((f) => {
+    const a = f.a.toLowerCase();
+    const b = f.b.toLowerCase();
+    return (a === x && b === y) || (a === y && b === x);
+  }) ?? null;
+}
+
+/** After a finished one-on-one match: record it in the league if the two have a game to play. */
+function recordLeagueGame(m, p) {
+  if (!data.league || m.teams || m.roster.length !== 2 || m.config.format === 'tournament' || p.outcome.winners.length !== 1) return;
+  const [A, B] = m.roster;
+  const legs = { [A.name]: 0, [B.name]: 0 };
+  (p.next.legLog ?? []).forEach((l) => l.winners.forEach((w) => {
+    const pl = m.roster.find((r) => r.id === w);
+    if (pl) legs[pl.name] += 1;
+  }));
+  const winner = m.roster.find((r) => r.id === p.outcome.winners[0])?.name;
+  const f = applyResult(data.league, { players: [A.name, B.name], winner, legs });
+  if (f) {
+    const loser = winner === A.name ? B.name : A.name;
+    setTimeout(() => toastNote(`🏆 ${t('leagueRecorded', { w: winner, l: loser })}`), 600);
+  }
+}
+
+function leagueCandidates() {
+  const names = new Map();
+  const add = (n) => {
+    const v = String(n ?? '').trim();
+    if (v && !names.has(v.toLowerCase())) names.set(v.toLowerCase(), v);
+  };
+  data.roster.forEach((p) => add(p.name));
+  Object.values(data.stats).forEach((s) => add(s.name));
+  return [...names.values()];
+}
+
+function renderLeague(main) {
+  const lg = data.league;
+  const fmtDate = (at) => new Date(at).toLocaleDateString(getLang() === 'he' ? 'he-IL' : 'en-GB', { day: 'numeric', month: 'short' });
+  const who = (n) => `<span class="avatar xs" style="--pc:${colorFor(n)}">${avatarFor(n)}</span><b>${esc(n)}</b>`;
+  const history = data.leagueHistory?.length
+    ? `<div class="panel lg-past"><h4>${t('pastChampions')}</h4><ul>${data.leagueHistory.map((h) => `<li><span class="lg-cup">🏆</span>${who(h.champion)}<small>${esc(h.name)} · ${fmtDate(h.endedAt)}</small></li>`).join('')}</ul></div>`
+    : '';
+
+  if (!lg) {
+    const cands = leagueCandidates();
+    const picked = new Set(data.roster.map((p) => p.name.trim()).filter(Boolean));
+    main.innerHTML = `
+      <section class="league-page">
+        <header class="step-head reveal"><span class="step-no">🏆</span><div><h2>${t('leagueTitle')}</h2><p>${t('leagueSub')}</p></div></header>
+        <form class="panel lg-new reveal" id="lg-new" autocomplete="off">
+          <label class="field"><span class="label">${t('leagueName')}</span>
+            <input class="lg-input" id="lg-name" maxlength="40" value="${esc(t('seasonDefault', { n: (data.leagueHistory?.length ?? 0) + 1 }))}"></label>
+          <div class="field"><span class="label">${t('leaguePlayers')}</span>
+            <div class="lg-picks" id="lg-picks">${cands.map((n) => `<label class="lg-pick"><input type="checkbox" value="${esc(n)}" ${picked.has(n) ? 'checked' : ''}><span>${who(n)}</span></label>`).join('')}</div>
+            <div class="lg-add"><input class="lg-input" id="lg-extra" maxlength="24" placeholder="${t('leagueAddName')}"><button type="button" class="btn ghost sm" data-lg="add">${icon('plus')} ${t('addPlayer')}</button></div>
+          </div>
+          <div class="field"><span class="label">${t('leagueRounds')}</span>
+            <div class="seg sm" role="radiogroup"><button type="button" class="on" data-lg-rounds="1">${t('roundsOnce')}</button><button type="button" data-lg-rounds="2">${t('roundsTwice')}</button></div></div>
+          <p class="form-error" id="lg-error" role="alert"></p>
+          <div class="result-actions"><button class="btn primary" type="submit">${t('leagueCreate')} ${icon('next')}</button></div>
+        </form>
+        ${history}
+      </section>`;
+    let rounds = 1;
+    main.onclick = (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.lgRounds) {
+        rounds = +b.dataset.lgRounds;
+        $$('[data-lg-rounds]').forEach((x) => x.classList.toggle('on', x === b));
+      } else if (b.dataset.lg === 'add') {
+        const inp = $('#lg-extra');
+        const v = inp.value.trim();
+        if (!v) return;
+        $('#lg-picks').insertAdjacentHTML('beforeend', `<label class="lg-pick"><input type="checkbox" value="${esc(v)}" checked><span>${who(v)}</span></label>`);
+        inp.value = '';
+      }
+    };
+    $('#lg-extra').onkeydown = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        $('[data-lg="add"]').click();
+      }
+    };
+    $('#lg-new').onsubmit = (e) => {
+      e.preventDefault();
+      const players = $$('#lg-picks input:checked').map((i) => i.value);
+      if (new Set(players.map((n) => n.toLowerCase())).size < 2) {
+        $('#lg-error').textContent = t('leagueNeed2');
+        return;
+      }
+      data.league = createLeague({ name: $('#lg-name').value, players, rounds });
+      save();
+      sfx.unlock();
+      renderLeague(main);
+    };
+    return;
+  }
+
+  const table = leagueTable(lg);
+  const left = fixturesLeft(lg);
+  const done = seasonDone(lg);
+  const played = lg.fixtures.length - left.length;
+  const potm = playerOfMonth(lg);
+  const monthName = new Date().toLocaleDateString(getLang() === 'he' ? 'he-IL' : 'en-GB', { month: 'long' });
+  const results = lg.fixtures.filter((f) => f.result).sort((a, b) => b.result.at - a.result.at).slice(0, 8);
+  main.innerHTML = `
+    <section class="league-page">
+      <header class="step-head reveal"><span class="step-no">🏆</span><div><h2>${esc(lg.name)}</h2><p>${t('leagueProgress', { n: played, m: lg.fixtures.length })}</p></div>
+        <div class="stats-actions"><button class="btn ghost sm" data-lg="end">${t('leagueEnd')}</button></div></header>
+      <div class="lg-bar reveal" role="img" aria-label="${t('leagueProgress', { n: played, m: lg.fixtures.length })}"><i style="width:${(played / lg.fixtures.length) * 100}%"></i></div>
+      ${done ? `<div class="panel lg-champ reveal"><span class="lg-cup big">🏆</span><div><small>${esc(lg.name)}</small><b>${t('leagueChampion', { name: esc(table[0].name) })}</b></div><button class="btn primary" data-lg="end">${t('leagueNext')}</button></div>` : ''}
+      <div class="lg-grid reveal" style="--d:.05s">
+        <div class="panel lg-table-wrap">
+          <table class="lg-table">
+            <thead><tr><th></th><th>${t('player')}</th><th>${t('colP')}</th><th>${t('colW')}</th><th>${t('colL')}</th><th>${t('colLD')}</th><th>${t('colPts')}</th><th class="lg-form-h">${t('colForm')}</th></tr></thead>
+            <tbody>${table.map((r, i) => `<tr class="${i === 0 && r.points ? 'lead' : ''}">
+              <td class="lg-pos" dir="ltr">${i + 1}</td>
+              <td class="lg-who">${who(r.name)}</td>
+              <td dir="ltr">${r.played}</td><td dir="ltr">${r.won}</td><td dir="ltr">${r.lost}</td>
+              <td dir="ltr">${r.legDiff > 0 ? '+' : ''}${r.legDiff}</td>
+              <td class="lg-pts" dir="ltr">${r.points}</td>
+              <td class="lg-form">${r.form.map((f) => `<i class="${f === 'W' ? 'w' : 'l'}" title="${f}"></i>`).join('')}</td>
+            </tr>`).join('')}</tbody>
+          </table>
+        </div>
+        <div class="lg-side">
+          <div class="panel lg-potm">
+            <h4>${t('potm')} · ${esc(monthName)}</h4>
+            ${potm ? `<div class="lg-potm-who"><span class="avatar xl" style="--pc:${colorFor(potm.name)}">${avatarFor(potm.name)}</span><div><b>${esc(potm.name)}</b><small>${t('potmPts', { n: potm.points, w: potm.won })}</small></div></div>` : `<p class="muted">${t('potmNone')}</p>`}
+          </div>
+          <div class="panel lg-next">
+            <h4>${t('nextGames')}</h4>
+            ${left.length ? `<ul>${left.slice(0, 6).map((f) => `<li><span class="lg-pair">${who(f.a)}<em>${t('versus')}</em>${who(f.b)}</span><button class="btn primary sm" data-lg-play="${f.id}">${t('playNow')}</button></li>`).join('')}</ul>` : `<p class="muted">${t('noGamesLeft')}</p>`}
+          </div>
+        </div>
+      </div>
+      ${results.length ? `<div class="panel lg-results reveal" style="--d:.1s"><h4>${t('recentResults')}</h4><ul>${results.map((f) => {
+        const aWon = f.result.winner.toLowerCase() === f.a.toLowerCase();
+        return `<li><span class="${aWon ? 'won' : ''}">${who(f.a)}</span><span class="lg-score"><i>${f.result.legsA}</i><i>–</i><i>${f.result.legsB}</i></span><span class="${aWon ? '' : 'won'}">${who(f.b)}</span><time>${fmtDate(f.result.at)}</time></li>`;
+      }).join('')}</ul></div>` : ''}
+      ${history}
+    </section>`;
+
+  main.onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.lgPlay) {
+      const f = lg.fixtures.find((x) => x.id === +b.dataset.lgPlay);
+      if (!f) return;
+      // line up exactly these two, keeping their colours and avatars
+      data.roster = [f.a, f.b].map((n, i) => {
+        const have = data.roster.find((p) => p.name.trim().toLowerCase() === n.toLowerCase()) ?? rosterEntry(n);
+        return have ? { ...have, name: n } : { ...newPlayer(i), name: n };
+      });
+      if (data.roster[0].color === data.roster[1].color) data.roster[1].color = COLORS.find((c) => c !== data.roster[0].color);
+      data.config.teams = false;
+      if (data.config.format === 'tournament') data.config.format = 'legs';
+      save();
+      go('lobby');
+      startMatch();
+    } else if (b.dataset.lg === 'end') {
+      if (!b.dataset.armed && !done) {
+        b.dataset.armed = '1';
+        b.textContent = t('leagueEndConfirm');
+        b.classList.add('armed');
+        setTimeout(() => {
+          if (!b.isConnected) return;
+          delete b.dataset.armed;
+          b.textContent = t('leagueEnd');
+          b.classList.remove('armed');
+        }, 4000);
+        return;
+      }
+      const top = leagueTable(lg);
+      data.leagueHistory ??= [];
+      if (lg.fixtures.some((x) => x.result)) {
+        data.leagueHistory.unshift({ name: lg.name, champion: top[0].name, endedAt: Date.now(), table: top.map((r) => ({ name: r.name, points: r.points, won: r.won, lost: r.lost })) });
+      }
+      data.league = null;
+      save();
+      renderLeague(main);
     }
   };
 }
@@ -2779,7 +3024,7 @@ function h2hList(s) {
 const avg3 = (s) => (s.x01Darts ? (s.x01Points / s.x01Darts) * 3 : 0);
 const rosterEntry = (name) => data.roster.find((p) => p.name.toLowerCase() === name.toLowerCase());
 const colorFor = (name) => rosterEntry(name)?.color ?? '#8b9dff';
-const avatarFor = (name) => face(rosterEntry(name));
+const avatarFor = (name) => face(rosterEntry(name) ?? { name, avatar: '🎯' }); // a saved photo shows even for players not in today's lineup
 
 function tile(label, value, tone = '', sub = '') {
   return `<article class="tile ${tone}"><small>${label}</small><b dir="ltr">${value}</b>${sub ? `<em dir="ltr">${sub}</em>` : ''}</article>`;

@@ -12,6 +12,10 @@ A live darts scorer with a real-time 3D dartboard (WebGL, falling back to a hand
 - **Undo anything:** darts, turns, even a leg-winning dart; or tap one dart of the current turn to fix just that dart (the turn is rescored)
 - **Match report:** a worm chart of every leg, a stats table, key moments and player of the match
 - **Player intro videos:** give a player a short video of themselves throwing. When they throw the winning dart, the cinematic opens on their video, which stops mid-flight (just before the dart reaches the board) and hands over to the 3D camera, which lands the dart in the exact winning bed. Only a real bullseye finish lets the video play to its own bullseye ending. Videos can be added per device (avatar menu → Add intro video), or shipped with the site **encrypted**: `players/` holds only AES-256-GCM files (even the list of names is encrypted), and each device unlocks them once with the group password (lobby → Unlock videos, or Settings). To add or replace videos: `CLIP_PASSWORD='…' node tools/encrypt-clips.mjs players "name=video.mp4@cut" …`, where `cut` is the second to stop at; re-running with the same password keeps the key, so unlocked devices stay unlocked (plain videos are git-ignored and never committed)
+- **League season:** a League tab for your group. Pick the players, play everyone once or home and away; one-on-one games between league players are recorded automatically (2 points a win, then leg difference). The table shows form, the Player of the Month is crowned from this month's results, and past champions are kept
+- **Physical darts:** darts shudder as they stick and knock loose fibres; the 3D board slowly collects holes where darts have landed (Settings → Fresh board clears them); misses entered by button sometimes bounce off a wire and fall
+- **Living arena:** spotlights sweep the stage on every turn change, flame jets and smoke fire up when a match is won, and the cinematic arena has big screens showing the player and the moment
+- **Bullet time:** after a 180, the camera freezes and circles the three darts in the treble with light trails, then returns to the game
 - **Achievements:** 27 badges from bronze to legend (180s, Big Fish, Bed & Breakfast, nine-darter, comeback, whitewash, streaks…). New ones appear on the result screen; the Stats page has a trophy cabinet per player. Undoing the winning dart takes them back
 - **Callouts:** 180, ton-plus, bust, game shot, Shanghai, Killer, plus confetti, synthesised sound effects and an optional caller voice
 - **6 arenas, plus your own:** Championship, Neon Night, Old Tavern, Daylight, Carbon Blaze and Candy Royale each restyle the room and the board. The arena builder makes a custom one (dark or light base, accent, board colours, wall, lights) with live preview and seasonal packs: Winter, Summer, Party
@@ -53,6 +57,7 @@ npm test
 | `js/themes.js` | Custom arena: expands a few choices into board colours, a 3D scene and page colour tokens; seasonal packs |
 | `js/clips.js` | Player intro videos: per device (IndexedDB) or shipped encrypted and unlocked with the group password; played full screen before the 3D winning throw |
 | `tools/encrypt-clips.mjs` | Encrypts intro videos for the public site (PBKDF2 + AES-256-GCM) |
+| `js/league.js` | League rules: round-robin fixtures, results, table, Player of the Month |
 | `js/thrower.js` | The thrower in the winning-dart cinematic: a player in their colours wearing their photo or emoji as a face |
 | `js/achievements.js` | Badge list and the pure rules that decide which badges a finished leg or match earns |
 | `js/board.js` | 2D SVG board: fallback without WebGL, and the stats heatmap |
@@ -64,6 +69,7 @@ npm test
 | `js/storage.js` | localStorage persistence and lifetime player stats |
 | `js/i18n.js` | Hebrew / English strings |
 | `tests/engine.test.mjs` | Rules-engine tests: board geometry, checkouts, every game mode, formats, undo safety, teams |
+| `tests/league.test.mjs` | League fixtures, results, table order and Player of the Month |
 | `tests/achievements.test.mjs` | Badge rules: turn, checkout, leg and match badges, no repeats |
 | `tests/storage.test.mjs` | Checkout %, per-double hit rates, team stats, rivalry records, head-to-head, backup round trip, and cleaning of hostile backup files |
 | `css/styles.css` | Themes, layout and motion |

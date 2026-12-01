@@ -668,6 +668,7 @@ export class Board3D {
     this.skinName = name;
     const fimg = this.faceTex.image;
     drawFace(fimg.getContext('2d'), fimg.width, skin);
+    this.paintHoles();
     this.faceTex.needsUpdate = true;
 
     if (this.wallTex) this.wallTex.dispose();
@@ -1008,7 +1009,7 @@ export class Board3D {
     return { x: ((p.x + 1) / 2) * r.width + (r.left - h.left), y: ((1 - p.y) / 2) * r.height + (r.top - h.top) };
   }
 
-  addDart(dart, { animate = true, color = '#f4c46b', index = 0, style } = {}) {
+  addDart(dart, { animate = true, color = '#f4c46b', index = 0, style, mark = true } = {}) {
     if (dart.x == null) return null;
     const model = buildDart(color, style);
     const holder = new THREE.Group();
@@ -1022,7 +1023,7 @@ export class Board3D {
     holder.position.copy(tip);
     holder.quaternion.copy(finalQ);
     this.dartGroup.add(holder);
-    const entry = { holder, model, dart };
+    const entry = { holder, model, dart, mark };
     this.darts.push(entry);
 
     if (!animate || document.documentElement.dataset.motion === 'off') return entry;
@@ -1119,6 +1120,45 @@ export class Board3D {
     this.cineSet = [floor, side, light, light.target, rim, rim.target];
     this.crowd = buildCrowd({ name, color });
     this.cineSet.push(this.crowd.group);
+    // Big screens: one above the board, one behind the thrower, showing the player and the moment
+    const screenTex = jumbotronTexture({ name, color, avatar, title, detail });
+    const screenMat = new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false });
+    const frameMat = new THREE.MeshStandardMaterial({ color: '#0b0d12', roughness: 0.5, metalness: 0.6 });
+    [
+      { pos: [0.2, 5.4, -0.6], rot: 0 },
+      { pos: [0.6, 3.6, 27], rot: Math.PI },
+    ].forEach(({ pos, rot }) => {
+      const g = new THREE.Group();
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(6.4, 3.4, 0.25), frameMat);
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(6, 3), screenMat);
+      face.position.z = 0.13;
+      g.add(frame, face);
+      g.position.set(...pos);
+      g.rotation.y = rot;
+      this.cineSet.push(g);
+    });
+    this.cineDispose = [screenTex, screenMat, frameMat];
+    // Light beams sweeping across the crowd
+    const beamMat = new THREE.MeshBasicMaterial({ color: sc.key, transparent: true, opacity: 0.09, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+    const beamGeo = new THREE.ConeGeometry(1.6, 16, 24, 1, true);
+    beamGeo.translate(0, -8, 0);
+    const sweeps = [0, 1, 2].map((i) => {
+      const b = new THREE.Mesh(beamGeo, beamMat);
+      b.position.set(4.5 + i * 0.8, 9, 2 + i * 7);
+      this.cineSet.push(b);
+      return { b, phase: i * 2.1, speed: 0.55 + i * 0.17 };
+    });
+    this.cineDispose.push(beamMat, beamGeo);
+    const t0 = performance.now();
+    this.anims.push((now) => {
+      if (!this.stage) return false;
+      const t = (now - t0) / 1000;
+      sweeps.forEach(({ b, phase, speed }) => {
+        b.rotation.z = Math.sin(t * speed + phase) * 0.55;
+        b.rotation.x = Math.cos(t * speed * 0.8 + phase) * 0.35;
+      });
+      return true;
+    });
     this.crowdCheer = (level) => this.crowd?.cheer(level);
     this.cineSet.forEach((o) => this.scene.add(o));
   }
@@ -1133,12 +1173,15 @@ export class Board3D {
     this.stage = null;
     this.cineSet.forEach((o) => {
       this.scene.remove(o);
-      if (o.isMesh) {
-        o.geometry.dispose();
-        if (o.material !== this.wallMat) o.material.dispose();
-      }
+      o.traverse?.((m) => {
+        if (!m.isMesh) return;
+        m.geometry.dispose();
+        if (m.material !== this.wallMat && !this.cineDispose?.includes(m.material)) m.material.dispose();
+      });
     });
     this.cineSet = [];
+    (this.cineDispose ?? []).forEach((d) => d.dispose?.());
+    this.cineDispose = [];
     this.crowd?.dispose();
     this.crowd = null;
     this.crowdCheer = null;
@@ -1557,20 +1600,31 @@ export class Board3D {
   impact(entry, { label = true } = {}) {
     const { holder, dart } = entry;
     this.shake = dart.mult >= 2 ? 0.05 : 0.025;
-    // Wobble
+    // Shudder: the dart rings down like a struck rod, mostly up-down with a little side-to-side
     const t0 = performance.now();
     const base = holder.quaternion.clone();
-    const axis = new THREE.Vector3(1, 0, 0);
+    const ax = new THREE.Vector3(1, 0, 0);
+    const az = new THREE.Vector3(0, 0, 1);
+    const strength = 0.07 + (dart.mult >= 2 ? 0.03 : 0) + Math.random() * 0.02;
+    const qa = new THREE.Quaternion();
+    const qb = new THREE.Quaternion();
     this.anims.push((now) => {
-      const k = (now - t0) / 520;
+      const k = (now - t0) / 900;
       if (k >= 1) {
         holder.quaternion.copy(base);
+        this.shadowDirty = true;
         return false;
       }
-      const ang = Math.sin(k * Math.PI * 6) * 0.06 * (1 - k);
-      holder.quaternion.copy(base).multiply(new THREE.Quaternion().setFromAxisAngle(axis, ang));
+      const env = Math.exp(-k * 4.2);
+      qa.setFromAxisAngle(ax, Math.sin(k * Math.PI * 15) * strength * env);
+      qb.setFromAxisAngle(az, Math.sin(k * Math.PI * 11 + 1.3) * strength * 0.45 * env);
+      holder.quaternion.copy(base).multiply(qa).multiply(qb);
       return true;
     });
+    // Fibre bits: a few heavier flecks of sisal knocked loose, falling away
+    if (document.documentElement.dataset.motion !== 'off') this.fibres(holder.position);
+    // The dart leaves a hole in the board
+    if (entry.mark !== false) this.addHole(dart);
     // Sisal dust puff
     const n = 26;
     const pos = new Float32Array(n * 3);
@@ -1611,6 +1665,282 @@ export class Board3D {
     lab.style.top = `${at.y}px`;
     this.overlay.appendChild(lab);
     setTimeout(() => lab.remove(), 1200);
+  }
+
+  /** Heavier sisal flecks that tumble down from an impact point. */
+  fibres(at) {
+    const n = 10;
+    const geo = new THREE.BoxGeometry(0.018, 0.006, 0.004);
+    const mat = new THREE.MeshStandardMaterial({ color: '#cbb48a', roughness: 1, metalness: 0, transparent: true });
+    const bits = [];
+    for (let i = 0; i < n; i++) {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(at.x, at.y, 0.03);
+      m.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+      bits.push({ m, v: new THREE.Vector3((Math.random() - 0.5) * 0.7, Math.random() * 0.5, 0.25 + Math.random() * 0.5), s: (Math.random() - 0.5) * 18 });
+      this.fx.add(m);
+    }
+    let last = performance.now();
+    const t0 = last;
+    this.anims.push((now) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      const k = (now - t0) / 1100;
+      if (k >= 1) {
+        bits.forEach((b) => this.fx.remove(b.m));
+        geo.dispose();
+        mat.dispose();
+        return false;
+      }
+      bits.forEach((b) => {
+        b.v.y -= 3.2 * dt;
+        b.m.position.addScaledVector(b.v, dt);
+        b.m.rotation.x += b.s * dt;
+        b.m.rotation.z += b.s * 0.7 * dt;
+      });
+      mat.opacity = 1 - k * k;
+      return true;
+    });
+  }
+
+  /* ── board wear: every dart leaves a small hole in the sisal, remembered on this device ── */
+
+  loadHoles() {
+    if (this.holes) return this.holes;
+    try {
+      this.holes = JSON.parse(localStorage.getItem('bullseye:holes') || '[]').filter((h) => Array.isArray(h) && h.length === 2);
+    } catch {
+      this.holes = [];
+    }
+    return this.holes;
+  }
+
+  addHole(dart) {
+    if (dart.x == null || Math.hypot(dart.x, dart.y) > R.doubleOut + 4) return;
+    const holes = this.loadHoles();
+    holes.push([Math.round(dart.x * 10) / 10, Math.round(dart.y * 10) / 10]);
+    if (holes.length > 600) holes.splice(0, holes.length - 600);
+    try {
+      localStorage.setItem('bullseye:holes', JSON.stringify(holes));
+    } catch {
+      /* the holes just won't be remembered */
+    }
+    this.drawHole(holes.at(-1), 1);
+    this.faceTex.needsUpdate = true;
+  }
+
+  /** One hole: a dark puncture with a tiny lighter lip where the fibres were pushed aside. */
+  drawHole([x, y], age) {
+    const img = this.faceTex?.image;
+    if (!img) return;
+    const ctx = img.getContext('2d');
+    const S = img.width;
+    const k = S / 2 / (BOARD_R / U);
+    const cx = S / 2 + x * k;
+    const cy = S / 2 + y * k;
+    const r = Math.max(1.2, 1.05 * k);
+    ctx.save();
+    ctx.globalAlpha = 0.35 + 0.55 * age;
+    ctx.fillStyle = 'rgba(255,240,210,.35)';
+    ctx.beginPath();
+    ctx.arc(cx + r * 0.25, cy + r * 0.25, r * 1.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(10,6,2,.85)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  paintHoles() {
+    const holes = this.loadHoles();
+    holes.forEach((h, i) => this.drawHole(h, 0.35 + 0.65 * (i / Math.max(1, holes.length - 1))));
+  }
+
+  /** Start with a fresh board (no holes). */
+  clearHoles() {
+    this.holes = [];
+    try {
+      localStorage.removeItem('bullseye:holes');
+    } catch {
+      /* ignore */
+    }
+    this.setSkin(this.skinName);
+  }
+
+  /**
+   * A miss that bounces out: the dart flies in, strikes a wire, kicks back off the
+   * board and tumbles to the floor. Purely visual; the score is already a miss.
+   */
+  bounceOut({ color = '#f4c46b', style, onHit } = {}) {
+    const model = buildDart(color, style);
+    const holder = new THREE.Group();
+    holder.add(model);
+    this.dartGroup.add(holder);
+    const wires = [R.trebleIn, R.trebleOut, R.doubleIn, R.doubleOut];
+    const r = wires[Math.floor(Math.random() * wires.length)];
+    const a = Math.random() * Math.PI * 2;
+    const hit = new THREE.Vector3(Math.cos(a) * r * U, -Math.sin(a) * r * U, 0.02);
+    const start = new THREE.Vector3(hit.x * 0.4 + 0.8, hit.y * 0.4 - 2.2, 9.5);
+    const t0 = performance.now();
+    const IN = 300;
+    let bounced = null;
+    let last = t0;
+    const prev = start.clone();
+    const vel = new THREE.Vector3();
+    const spin = new THREE.Vector3((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 14);
+    this.anims.push((now) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      if (!bounced) {
+        const k = clamp((now - t0) / IN, 0, 1);
+        const pos = new THREE.Vector3().lerpVectors(start, hit, k);
+        pos.y += 1.1 * 4 * k * (1 - k);
+        const v = pos.clone().sub(prev);
+        prev.copy(pos);
+        holder.position.copy(pos);
+        if (v.lengthSq() > 1e-8) holder.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.normalize().negate());
+        model.userData.flights.rotation.y += 0.45;
+        if (k >= 1) {
+          bounced = now;
+          vel.set((Math.random() - 0.5) * 1.4, 0.9 + Math.random() * 0.6, 2.2 + Math.random());
+          this.shake = 0.02;
+          this.spark(hit);
+          onHit?.();
+        }
+        return true;
+      }
+      vel.y -= 9.8 * dt;
+      holder.position.addScaledVector(vel, dt);
+      holder.rotation.x += spin.x * dt;
+      holder.rotation.y += spin.y * dt;
+      holder.rotation.z += spin.z * dt;
+      if (now - bounced > 1100 || holder.position.y < -6) {
+        this.dartGroup.remove(holder);
+        this.shadowDirty = true;
+        return false;
+      }
+      this.shadowDirty = true;
+      return true;
+    });
+  }
+
+  /** A short metallic spark where a dart strikes a wire. */
+  spark(at) {
+    const n = 14;
+    const pos = new Float32Array(n * 3);
+    const vel = [];
+    for (let i = 0; i < n; i++) {
+      pos.set([at.x, at.y, at.z + 0.01], i * 3);
+      vel.push(new THREE.Vector3((Math.random() - 0.5) * 2.4, (Math.random() - 0.3) * 2.4, Math.random() * 1.6));
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const m = new THREE.PointsMaterial({ size: 0.03, color: '#fff2c4', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+    const pts = new THREE.Points(g, m);
+    this.fx.add(pts);
+    const p0 = performance.now();
+    this.anims.push((now) => {
+      const k = (now - p0) / 380;
+      if (k >= 1) {
+        this.fx.remove(pts);
+        g.dispose();
+        m.dispose();
+        return false;
+      }
+      const at2 = g.attributes.position;
+      for (let i = 0; i < n; i++) at2.setXYZ(i, at2.getX(i) + vel[i].x * 0.016, at2.getY(i) + vel[i].y * 0.016, at2.getZ(i) + vel[i].z * 0.016);
+      at2.needsUpdate = true;
+      m.opacity = 1 - k;
+      return true;
+    });
+  }
+
+  /**
+   * C. Bullet time for a 180: the action freezes and the camera circles the three
+   * darts in the treble, each trailing the light of its flight, then returns.
+   */
+  playBulletTime({ title = '180', name = '', color = '#f5c46b', avatar = '', skip = 'Skip', detail = '' } = {}) {
+    return new Promise((resolve) => {
+      const darts = this.darts.slice(-3).map((d) => d.holder);
+      if (darts.length < 3) return resolve();
+      this.clearHover();
+      this.enterCinema({ title, name, skip, color, avatar, detail });
+      const sp = this.stage?.querySelector('.cine-speed');
+      if (sp) sp.textContent = '0.1×';
+      const C = new THREE.Vector3();
+      darts.forEach((h) => C.add(h.position));
+      C.divideScalar(3);
+      // light trails along each dart's flight path, fading toward the thrower
+      const trails = new THREE.Group();
+      const col = new THREE.Color(color);
+      const mats = [];
+      darts.forEach((h) => {
+        const dir = new THREE.Vector3(0, 1, 0).applyQuaternion(h.quaternion).normalize();
+        const from = h.position.clone().addScaledVector(dir, 1.45);
+        const to = h.position.clone().addScaledVector(dir, 7);
+        [[0.022, 1], [0.07, 0.3], [0.16, 0.1]].forEach(([r, o]) => {
+          const len = from.distanceTo(to);
+          const geo = new THREE.CylinderGeometry(r * 0.25, r, len, 10, 1, true);
+          const mat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+          mats.push([mat, o]);
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.position.copy(from).lerp(to, 0.5);
+          mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().negate());
+          trails.add(mesh);
+        });
+      });
+      this.scene.add(trails);
+      const cine = { pos: new THREE.Vector3(), look: C.clone(), skip: false };
+      this.cine = cine;
+      this.setDisabled(true);
+      const ORBIT = 3200;
+      const RETURN = 1100;
+      const t0 = performance.now();
+      let returnAt = 0;
+      let from = null;
+      const ease = (k) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
+      const orbit = (k) => {
+        const a = (-58 + 116 * ease(k)) * DEG;
+        const rad = 1.9 - 0.5 * Math.sin(k * Math.PI);
+        return C.clone().add(new THREE.Vector3(Math.sin(a) * rad, 0.42 + 0.25 * Math.sin(k * Math.PI), Math.cos(a) * rad + 0.25));
+      };
+      cine.pos.copy(orbit(0));
+      this.shadowDirty = true;
+      this.anims.push((now) => {
+        if (!returnAt) {
+          const k = clamp((now - t0) / ORBIT, 0, 1);
+          cine.pos.copy(orbit(k));
+          cine.look.copy(C).add(new THREE.Vector3(0, 0.12, 0.35));
+          const glow = Math.min(1, k * 4) * (k > 0.85 ? (1 - k) / 0.15 : 1);
+          mats.forEach(([m, o]) => (m.opacity = o * glow));
+          if (k >= 1 || cine.skip) {
+            this.stage?.classList.add('out');
+            this.exitCinema();
+            returnAt = now;
+            from = { pos: cine.pos.clone(), look: cine.look.clone() };
+            mats.forEach(([m]) => (m.opacity = 0));
+          }
+          return true;
+        }
+        const r = clamp((now - returnAt) / RETURN, 0, 1);
+        const g = this.gamePose();
+        const e = ease(r);
+        cine.pos.lerpVectors(from.pos, g.pos, e);
+        cine.look.lerpVectors(from.look, g.look, e);
+        if (r >= 1) {
+          this.scene.remove(trails);
+          trails.traverse((o) => o.isMesh && o.geometry.dispose());
+          mats.forEach(([m]) => m.dispose());
+          this.cine = null;
+          this.setDisabled(false);
+          this.shadowDirty = true;
+          resolve();
+          return false;
+        }
+        return true;
+      });
+    });
   }
 
   clearDarts(animate = true) {
@@ -1683,6 +2013,71 @@ export class Board3D {
  * the cinematic. Instanced bodies and heads that sway, signs that wave, and
  * phone-camera flashes when they cheer.
  */
+/** The arena's big screen: the player's photo or emoji, their name and the moment. */
+function jumbotronTexture({ name = '', color = '#f5c46b', avatar = '', title = '', detail = '' }) {
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const paint = (img) => {
+    const g = ctx.createLinearGradient(0, 0, 1024, 512);
+    g.addColorStop(0, '#05070c');
+    g.addColorStop(1, new THREE.Color(color).multiplyScalar(0.35).getStyle());
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 1024, 512);
+    // LED pixel grid
+    ctx.fillStyle = 'rgba(0,0,0,.25)';
+    for (let y = 0; y < 512; y += 4) ctx.fillRect(0, y, 1024, 1);
+    // portrait
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(250, 256, 170, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = color;
+    ctx.fillRect(80, 86, 340, 340);
+    if (img) {
+      const sd = Math.min(img.width, img.height);
+      ctx.drawImage(img, (img.width - sd) / 2, (img.height - sd) / 2, sd, sd, 80, 86, 340, 340);
+    } else {
+      ctx.font = '200px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(avatar).replace(/<[^>]*>/g, '').trim() || '🎯', 250, 270);
+    }
+    ctx.restore();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(250, 256, 172, 0, Math.PI * 2);
+    ctx.stroke();
+    // text
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = 'rgba(255,255,255,.75)';
+    ctx.font = '800 38px Rubik, system-ui, sans-serif';
+    ctx.fillText(String(title).toUpperCase(), 470, 190, 520);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 120px "Big Shoulders Display", Impact, sans-serif';
+    ctx.fillText(String(name).toUpperCase(), 466, 320, 530);
+    if (detail) {
+      ctx.fillStyle = color;
+      ctx.font = '800 46px Rubik, system-ui, sans-serif';
+      ctx.fillText(String(detail), 470, 392, 520);
+    }
+    tex.needsUpdate = true;
+  };
+  paint(null);
+  const src = /<img[^>]+src="([^"]+)"/.exec(avatar)?.[1];
+  if (src) {
+    const img = new Image();
+    img.onload = () => paint(img);
+    img.src = src;
+  }
+  return tex;
+}
+
 function buildCrowd({ name = '', color = '#f5c46b' } = {}) {
   const group = new THREE.Group();
   const ROWS = 4;

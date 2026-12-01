@@ -105,6 +105,23 @@ export const sfx = {
     if (!c) return;
     tone(c, { f0: 900, dur: 0.04, gain: 0.05 });
   },
+  /** A dart bouncing off a wire: a hard metallic clack, then a softer tap as it lands. */
+  clack() {
+    const c = audio();
+    if (!c) return;
+    noise(c, { dur: 0.04, gain: 0.5, freq: 4200, q: 3 });
+    tone(c, { type: 'square', f0: 2400, f1: 1500, dur: 0.06, gain: 0.08 });
+    tone(c, { f0: 3100, dur: 0.12, gain: 0.05, t: 0.01 });
+    noise(c, { dur: 0.05, gain: 0.18, freq: 1600, q: 1.2, t: 0.55 });
+  },
+  /** Stage pyro: a deep whoomp with a roaring rush of flame. */
+  pyro() {
+    const c = audio();
+    if (!c) return;
+    tone(c, { type: 'sine', f0: 70, f1: 34, dur: 0.7, gain: 0.35 });
+    noise(c, { dur: 1.4, gain: 0.22, type: 'lowpass', freq: 700, q: 0.4, swell: true });
+    noise(c, { dur: 1.1, gain: 0.08, freq: 2600, q: 0.6, swell: true, t: 0.05 });
+  },
   /** Badge unlocked: a bright little sparkle run. */
   unlock() {
     const c = audio();
@@ -554,4 +571,95 @@ export function winnerBanner({ name, label, color = 'var(--accent)', avatar = '�
   document.body.appendChild(n);
   setTimeout(() => n.classList.add('out'), duration);
   setTimeout(() => n.remove(), duration + 600);
+}
+
+/* ── Stage pyro: flame jets and smoke along the bottom of the screen ── */
+let pyroCanvas = null;
+let pyroRaf = 0;
+
+/** Flame jets fire up from the stage edge in bursts, then smoke drifts up and clears. */
+export function pyro(duration = 3600) {
+  if (document.documentElement.dataset.motion === 'off') return;
+  if (!pyroCanvas) {
+    pyroCanvas = document.createElement('canvas');
+    pyroCanvas.className = 'pyro';
+    document.body.appendChild(pyroCanvas);
+  }
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  const W = (pyroCanvas.width = innerWidth * dpr);
+  const H = (pyroCanvas.height = innerHeight * dpr);
+  const c = pyroCanvas.getContext('2d');
+  const jets = [0.08, 0.3, 0.7, 0.92].map((x, i) => ({ x: x * W, delay: (i % 2) * 380 }));
+  const flames = [];
+  const smoke = [];
+  const t0 = performance.now();
+  let last = t0;
+  const bursts = [0, 1300, 2300];
+  sfx.pyro?.();
+  setTimeout(() => sfx.pyro?.(), 1300);
+  cancelAnimationFrame(pyroRaf);
+  const frame = (now) => {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    const el = now - t0;
+    // emit: each jet fires in short bursts
+    for (const j of jets) {
+      const on = bursts.some((b) => el - j.delay > b && el - j.delay < b + 650);
+      if (on) {
+        // a narrow, fast column: flames emitted at a steady rate and spread along the
+        // path they would have travelled this frame, so the jet is continuous at any frame rate
+        const count = Math.round(700 * dt) + 1;
+        for (let i = 0; i < count; i++) {
+          const vy = -(H * (1.2 + Math.random() * 0.45));
+          const ahead = Math.random() * dt;
+          flames.push({ x: j.x + (Math.random() - 0.5) * 22 * dpr, y: H + 6 + vy * ahead, vx: (Math.random() - 0.5) * 70 * dpr, vy, life: 1 - ahead * 1.7, size: (14 + Math.random() * 18) * dpr });
+        }
+        if (Math.random() < 0.5) smoke.push({ x: j.x + (Math.random() - 0.5) * 80 * dpr, y: H * (0.55 + Math.random() * 0.25), vx: (Math.random() - 0.5) * 30 * dpr, vy: -(30 + Math.random() * 40) * dpr, life: 1, size: (60 + Math.random() * 90) * dpr });
+      }
+    }
+    c.clearRect(0, 0, W, H);
+    // smoke first (underneath), normal blending
+    c.globalCompositeOperation = 'source-over';
+    for (let i = smoke.length - 1; i >= 0; i--) {
+      const p = smoke[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.size += 40 * dpr * dt;
+      p.life -= dt / 3.2;
+      if (p.life <= 0) {
+        smoke.splice(i, 1);
+        continue;
+      }
+      const g = c.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size);
+      g.addColorStop(0, `rgba(120,120,128,${0.22 * p.life})`);
+      g.addColorStop(1, 'rgba(120,120,128,0)');
+      c.fillStyle = g;
+      c.fillRect(p.x - p.size, p.y - p.size, p.size * 2, p.size * 2);
+    }
+    // flames, additive
+    c.globalCompositeOperation = 'lighter';
+    for (let i = flames.length - 1; i >= 0; i--) {
+      const p = flames[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy *= Math.exp(-2.3 * dt);
+      p.vx *= Math.exp(-1.5 * dt);
+      p.life -= dt * 1.7;
+      if (p.life <= 0) {
+        flames.splice(i, 1);
+        continue;
+      }
+      const r = p.size * (0.5 + 1.1 * p.life * (1 - p.life) + 0.5 * p.life);
+      const g = c.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+      const hot = p.life > 0.6;
+      g.addColorStop(0, hot ? `rgba(255,248,210,${0.9 * p.life})` : `rgba(255,190,80,${0.8 * p.life})`);
+      g.addColorStop(0.45, `rgba(255,120,20,${0.55 * p.life})`);
+      g.addColorStop(1, 'rgba(200,30,0,0)');
+      c.fillStyle = g;
+      c.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+    }
+    if (el < duration || flames.length || smoke.length) pyroRaf = requestAnimationFrame(frame);
+    else c.clearRect(0, 0, W, H);
+  };
+  pyroRaf = requestAnimationFrame(frame);
 }

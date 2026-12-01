@@ -11,6 +11,8 @@ const defaults = () => ({
   photos: {},
   darts: {},
   badges: {},
+  league: null,
+  leagueHistory: [],
   match: null,
   lastReport: null,
   stats: {},
@@ -232,7 +234,7 @@ export function exportBackup() {
       app: 'BULLSEYE',
       version: 1,
       exportedAt: new Date().toISOString(),
-      data: { prefs: d.prefs, config: d.config, roster: d.roster, photos: d.photos, darts: d.darts, badges: d.badges, stats: d.stats, history: d.history },
+      data: { prefs: d.prefs, config: d.config, roster: d.roster, photos: d.photos, darts: d.darts, badges: d.badges, league: d.league, leagueHistory: d.leagueHistory, stats: d.stats, history: d.history },
     },
     null,
     1,
@@ -311,7 +313,14 @@ export function readBackup(text) {
     for (const [id, at] of Object.entries(v)) if (BADGE_IDS.includes(id)) got[id] = num(at);
     if (Object.keys(got).length) badges[photoKey(str(k, 24))] = got;
   }
-  const out = { prefs, config, roster, photos, darts, badges, stats, history };
+  const league = cleanLeague(src.league);
+  const leagueHistory = (Array.isArray(src.leagueHistory) ? src.leagueHistory : []).slice(0, 30).map((h) => ({
+    name: str(h?.name, 40),
+    champion: str(h?.champion, 24),
+    endedAt: num(h?.endedAt),
+    table: (Array.isArray(h?.table) ? h.table : []).slice(0, 16).map((r) => ({ name: str(r?.name, 24), points: num(r?.points), won: num(r?.won), lost: num(r?.lost) })),
+  }));
+  const out = { prefs, config, roster, photos, darts, badges, league, leagueHistory, stats, history };
   migratePhotos(out);
   return { exportedAt: str(o.exportedAt, 40), data: out };
 }
@@ -382,4 +391,24 @@ export function grantBadges(list, at = Date.now()) {
     data.badges[k][id] ??= at;
   }
   save();
+}
+
+/** A league season from a backup, cleaned: names as plain text, results with numbers only. */
+export function cleanLeague(l) {
+  if (!l || typeof l !== 'object' || !Array.isArray(l.players) || !Array.isArray(l.fixtures)) return null;
+  const players = l.players.map((p) => safeText(p, 24).trim()).filter(Boolean).slice(0, 16);
+  if (players.length < 2) return null;
+  return {
+    id: num(l.id),
+    name: safeText(l.name, 40).trim() || 'Season',
+    players,
+    rounds: l.rounds === 2 ? 2 : 1,
+    createdAt: num(l.createdAt),
+    fixtures: l.fixtures.slice(0, 300).map((f, i) => ({
+      id: num(f?.id) || i + 1,
+      a: safeText(f?.a, 24),
+      b: safeText(f?.b, 24),
+      result: f?.result && typeof f.result === 'object' ? { winner: safeText(f.result.winner, 24), legsA: num(f.result.legsA), legsB: num(f.result.legsB), at: num(f.result.at) } : null,
+    })),
+  };
 }

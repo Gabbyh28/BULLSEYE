@@ -179,3 +179,12 @@ test('badges are saved per name and survive a cleaned backup', () => {
   const { data } = readBackup(JSON.stringify({ app: 'BULLSEYE', data: { badges: { Ann: { max: 5, hack: 1 }, x: 'no' } } }));
   assert.deepEqual(data.badges, { ann: { max: 5 } });
 });
+
+test('a league in a backup is kept and cleaned', () => {
+  const evil = { app: 'BULLSEYE', data: { league: { name: '<b>Winter</b>', players: ['גבי', '<i>x</i>'], rounds: 7, fixtures: [{ id: 1, a: 'גבי', b: 'x', result: { winner: 'גבי', legsA: '3', legsB: 1, at: 5 } }] } } };
+  const { data } = readBackup(JSON.stringify(evil));
+  assert.ok(!/[<>]/.test(data.league.name + data.league.players.join('')));
+  assert.equal(data.league.rounds, 1);
+  assert.equal(data.league.fixtures[0].result.legsA, 0, 'non-numeric legs zeroed');
+  assert.equal(readBackup(JSON.stringify({ app: 'BULLSEYE', data: { league: 'nope' } })).data.league, null);
+});
