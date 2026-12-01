@@ -51,6 +51,44 @@ function canvasTex(w, h, draw, { srgb = true, repeat = false } = {}) {
   return t;
 }
 
+/* ───────────── photographic assets ───────────── */
+
+// A macro photo of real bristle (sisal) and a photo of an arena crowd. Boards
+// draw procedurally until they arrive, then redraw with them.
+const PHOTO = { sisal: null, crowd: null };
+const boards = new Set();
+function loadPhoto(key, src) {
+  const img = new Image();
+  img.decoding = 'async';
+  img.onload = () => {
+    PHOTO[key] = img;
+    if (key === 'sisal') boards.forEach((b) => b.usePhotoSisal());
+  };
+  img.src = src;
+}
+loadPhoto('sisal', 'assets/real/sisal.jpg');
+loadPhoto('crowd', 'assets/real/crowd.jpg');
+
+/** The sisal photo mirrored 2×2, so tiling it never shows a seam. */
+let sisalTile = null;
+function mirroredSisal() {
+  if (sisalTile || !PHOTO.sisal) return sisalTile;
+  const img = PHOTO.sisal;
+  const w = Math.min(1024, img.width);
+  const c = document.createElement('canvas');
+  c.width = c.height = w * 2;
+  const x = c.getContext('2d');
+  [[1, 1, 0, 0], [-1, 1, 2, 0], [1, -1, 0, 2], [-1, -1, 2, 2]].forEach(([sx, sy, ox, oy]) => {
+    x.save();
+    x.translate(ox * w, oy * w);
+    x.scale(sx, sy);
+    x.drawImage(img, 0, 0, w, w);
+    x.restore();
+  });
+  sisalTile = c;
+  return c;
+}
+
 /* ───────────── textures ───────────── */
 
 function drawFace(ctx, S, skin) {
@@ -80,12 +118,31 @@ function drawFace(ctx, S, skin) {
   arc(R.bull, R.outerBull, 0, Math.PI * 2, skin.green);
   arc(0, R.bull, 0, Math.PI * 2, skin.red);
 
-  // Sisal: compressed fibres, mostly radial, with fine grain.
+  // Sisal: the real bristle photo laid over the bed colours (overlay keeps each
+  // bed's colour and adds the fibre light and shadow); procedural fibres until it loads.
   ctx.save();
   ctx.beginPath();
   ctx.arc(c, c, BOARD_R / U * k, 0, Math.PI * 2);
   ctx.clip();
-  const n = S > 1500 ? 52000 : 26000;
+  const tile = mirroredSisal();
+  if (tile) {
+    // one mirrored tile spans about 120mm of board, so a fibre cluster is ~1.5mm as on a real board
+    const span = 120 * k;
+    const pat = ctx.createPattern(tile, 'repeat');
+    const m = new DOMMatrix().scale(span / tile.width, span / tile.width);
+    pat.setTransform(m);
+    ctx.globalCompositeOperation = 'overlay';
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = pat;
+    ctx.fillRect(0, 0, S, S);
+    // a second pass in multiply deepens the gaps between fibre bundles
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.globalAlpha = 0.35;
+    ctx.fillRect(0, 0, S, S);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+  }
+  const n = tile ? 0 : S > 1500 ? 52000 : 26000;
   for (let i = 0; i < n; i++) {
     const r = Math.sqrt(Math.random()) * (S / 2);
     const a = Math.random() * Math.PI * 2;
@@ -386,6 +443,7 @@ function buildDart(color, style) {
 
 export class Board3D {
   constructor(host, opts = {}) {
+    boards.add(this);
     this.host = host;
     this.opts = { interactive: true, skin: 'championship', cinematic: false, ...opts };
     this.darts = [];
@@ -467,6 +525,7 @@ export class Board3D {
     s.add(band);
 
     this.faceTex = canvasTex(faceSize, faceSize, () => {});
+    queueMicrotask(() => PHOTO.sisal && this.usePhotoSisal());
     this.bumpTex = canvasTex(1024, 1024, (ctx, w) => drawBump(ctx, w), { srgb: false, repeat: true });
     this.bumpTex.repeat.set(2, 2);
     this.faceMat = new THREE.MeshStandardMaterial({
@@ -819,8 +878,9 @@ export class Board3D {
     // strobe early, then a warm glow that fades out
     const strobe = m.strong && k < 0.45 ? (Math.sin(t * 38) > 0 ? 1 : 0.25) : 1;
     const mix = Math.min(1, fade * 1.3);
-    this.key.color.copy(this.calm.keyColor).lerp(m.color, 0.55 * mix);
-    this.rim.color.copy(this.calm.rimColor).lerp(m.color, 0.8 * mix);
+    // real arena light stays white on the board; the player's colour is only a hint in the rim light
+    this.key.color.copy(this.calm.keyColor).lerp(m.color, 0.12 * mix);
+    this.rim.color.copy(this.calm.rimColor).lerp(m.color, 0.35 * mix);
     this.key.intensity = this.calm.key * (1 + (m.strong ? 0.9 : 0.4) * fade * strobe);
     this.rim.intensity = this.calm.rim * (1 + (m.strong ? 2.2 : 1) * fade * strobe);
     this.hemi.intensity = this.calm.hemi * (1 + 0.6 * fade);
@@ -1120,6 +1180,21 @@ export class Board3D {
     this.cineSet = [floor, side, light, light.target, rim, rim.target];
     this.crowd = buildCrowd({ name, color });
     this.cineSet.push(this.crowd.group);
+    if (PHOTO.crowd) {
+      // a real crowd, photographed from the stage, along the side of the arena
+      const tex = new THREE.Texture(PHOTO.crowd);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+      const aspect = PHOTO.crowd.width / PHOTO.crowd.height;
+      const w = 38;
+      const mat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, color: new THREE.Color(0.82, 0.82, 0.82) });
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, w / aspect), mat);
+      plane.rotation.y = -Math.PI / 2;
+      plane.position.set(6.8, 1.6, 9);
+      this.cineSet.push(plane);
+      this.crowd.group.visible = false;
+      this.cineDispose = [...(this.cineDispose ?? []), tex];
+    }
     // Big screens: one above the board, one behind the thrower, showing the player and the moment
     const screenTex = jumbotronTexture({ name, color, avatar, title, detail });
     const screenMat = new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false });
@@ -1137,7 +1212,7 @@ export class Board3D {
       g.rotation.y = rot;
       this.cineSet.push(g);
     });
-    this.cineDispose = [screenTex, screenMat, frameMat];
+    this.cineDispose = [...(this.cineDispose ?? []), screenTex, screenMat, frameMat];
     // Light beams sweeping across the crowd
     const beamMat = new THREE.MeshBasicMaterial({ color: sc.key, transparent: true, opacity: 0.09, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
     const beamGeo = new THREE.ConeGeometry(1.6, 16, 24, 1, true);
@@ -1979,7 +2054,25 @@ export class Board3D {
 
   setHeat() {}
 
+  /** The sisal photo has arrived: redraw the face with it and use it for the surface relief. */
+  usePhotoSisal() {
+    if (this.dead || !this.faceTex) return;
+    const tile = mirroredSisal();
+    if (tile && this.bumpTex) {
+      const bimg = this.bumpTex.image;
+      const bx = bimg.getContext('2d');
+      bx.drawImage(tile, 0, 0, bimg.width, bimg.height);
+      this.bumpTex.wrapS = this.bumpTex.wrapT = THREE.RepeatWrapping;
+      this.bumpTex.repeat.set(452 / 120, 452 / 120);
+      this.bumpTex.needsUpdate = true;
+      this.faceMat.bumpScale = 2.2;
+      this.faceMat.needsUpdate = true;
+    }
+    this.setSkin(this.skinName);
+  }
+
   destroy() {
+    boards.delete(this);
     if (this.stage) this.exitCinema();
     this.cine = null;
     this.dead = true;

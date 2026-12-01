@@ -2170,3 +2170,19 @@ html.in-game.tv .view-game { height: 100dvh; }
 @media (max-width: 520px) { .lg-form-h, .lg-form { display: none; } .lg-results li { grid-template-columns: 1fr auto 1fr; } .lg-results time { display: none; } }
 .lg-score { display: inline-flex; gap: .3em; }
 .lg-score i { font-style: normal; }
+
+/* ═══════════ realism: a real arena behind everything ═══════════ */
+.backdrop::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: url('../assets/real/stage.jpg') center 38% / cover no-repeat;
+  opacity: .62;
+  filter: saturate(.85) brightness(.9);
+}
+/* keep the theme's colour: its glows sit over the photo */
+.backdrop .glow { mix-blend-mode: soft-light; opacity: .65; }
+[data-tone='light'] .backdrop::before, [data-theme='daylight'] .backdrop::before { display: none; }
+[data-tone='light'] .backdrop .glow, [data-theme='daylight'] .backdrop .glow { mix-blend-mode: normal; opacity: .5; }
+/* in the game, the board hangs in the stage's spotlight */
+.view-game .stage-light { background: radial-gradient(ellipse 60% 55% at 50% 42%, rgba(255, 244, 222, .16), transparent 70%); }

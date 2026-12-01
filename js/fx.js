@@ -576,8 +576,32 @@ export function winnerBanner({ name, label, color = 'var(--accent)', avatar = '�
 /* ── Stage pyro: flame jets and smoke along the bottom of the screen ── */
 let pyroCanvas = null;
 let pyroRaf = 0;
+let pyroSprites = null;
 
-/** Flame jets fire up from the stage edge in bursts, then smoke drifts up and clears. */
+/** Soft round sprites drawn once (hot core, flame, smoke): per particle we only copy an image. */
+function makePyroSprites() {
+  const sprite = (stops) => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const x = c.getContext('2d');
+    const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+    stops.forEach(([at, col]) => g.addColorStop(at, col));
+    x.fillStyle = g;
+    x.fillRect(0, 0, 64, 64);
+    return c;
+  };
+  return {
+    hot: sprite([[0, 'rgba(255,250,225,1)'], [0.35, 'rgba(255,200,90,.85)'], [0.7, 'rgba(255,110,20,.35)'], [1, 'rgba(200,30,0,0)']]),
+    warm: sprite([[0, 'rgba(255,170,60,.9)'], [0.5, 'rgba(240,90,15,.45)'], [1, 'rgba(160,20,0,0)']]),
+    smoke: sprite([[0, 'rgba(110,110,118,.55)'], [1, 'rgba(110,110,118,0)']]),
+  };
+}
+
+/**
+ * Flame jets fire up from the stage edge in bursts, then smoke drifts up and clears.
+ * Light on phones: a low-resolution canvas (stretched by CSS; flames are soft anyway),
+ * pre-drawn sprites, a capped particle count and fewer flames on touch devices.
+ */
 export function pyro(duration = 3600) {
   if (document.documentElement.dataset.motion === 'off') return;
   if (!pyroCanvas) {
@@ -585,11 +609,15 @@ export function pyro(duration = 3600) {
     pyroCanvas.className = 'pyro';
     document.body.appendChild(pyroCanvas);
   }
-  const dpr = Math.min(2, devicePixelRatio || 1);
-  const W = (pyroCanvas.width = innerWidth * dpr);
-  const H = (pyroCanvas.height = innerHeight * dpr);
+  pyroSprites ??= makePyroSprites();
+  const phone = matchMedia?.('(pointer: coarse)').matches;
+  const q = phone ? 0.45 : 0.7; // canvas pixels per CSS pixel
+  const W = (pyroCanvas.width = Math.round(innerWidth * q));
+  const H = (pyroCanvas.height = Math.round(innerHeight * q));
   const c = pyroCanvas.getContext('2d');
   const jets = [0.08, 0.3, 0.7, 0.92].map((x, i) => ({ x: x * W, delay: (i % 2) * 380 }));
+  const RATE = phone ? 160 : 380; // flames per second per jet
+  const MAX = phone ? 420 : 1100;
   const flames = [];
   const smoke = [];
   const t0 = performance.now();
@@ -598,45 +626,39 @@ export function pyro(duration = 3600) {
   sfx.pyro?.();
   setTimeout(() => sfx.pyro?.(), 1300);
   cancelAnimationFrame(pyroRaf);
+  const S = pyroSprites;
   const frame = (now) => {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     const el = now - t0;
-    // emit: each jet fires in short bursts
     for (const j of jets) {
       const on = bursts.some((b) => el - j.delay > b && el - j.delay < b + 650);
-      if (on) {
-        // a narrow, fast column: flames emitted at a steady rate and spread along the
-        // path they would have travelled this frame, so the jet is continuous at any frame rate
-        const count = Math.round(700 * dt) + 1;
-        for (let i = 0; i < count; i++) {
-          const vy = -(H * (1.2 + Math.random() * 0.45));
-          const ahead = Math.random() * dt;
-          flames.push({ x: j.x + (Math.random() - 0.5) * 22 * dpr, y: H + 6 + vy * ahead, vx: (Math.random() - 0.5) * 70 * dpr, vy, life: 1 - ahead * 1.7, size: (14 + Math.random() * 18) * dpr });
-        }
-        if (Math.random() < 0.5) smoke.push({ x: j.x + (Math.random() - 0.5) * 80 * dpr, y: H * (0.55 + Math.random() * 0.25), vx: (Math.random() - 0.5) * 30 * dpr, vy: -(30 + Math.random() * 40) * dpr, life: 1, size: (60 + Math.random() * 90) * dpr });
+      if (!on) continue;
+      // emitted at a steady rate, spread along this frame's path: a continuous jet at any frame rate
+      const count = Math.min(Math.round(RATE * dt) + 1, MAX - flames.length);
+      for (let i = 0; i < count; i++) {
+        const vy = -(H * (1.2 + Math.random() * 0.45));
+        const ahead = Math.random() * dt;
+        flames.push({ x: j.x + (Math.random() - 0.5) * 22 * q, y: H + 4 + vy * ahead, vx: (Math.random() - 0.5) * 70 * q, vy, life: 1 - ahead * 1.7, size: (18 + Math.random() * 22) * q });
       }
+      if (smoke.length < 40 && Math.random() < 0.35) smoke.push({ x: j.x + (Math.random() - 0.5) * 80 * q, y: H * (0.55 + Math.random() * 0.25), vx: (Math.random() - 0.5) * 30 * q, vy: -(30 + Math.random() * 40) * q, life: 1, size: (70 + Math.random() * 90) * q });
     }
     c.clearRect(0, 0, W, H);
-    // smoke first (underneath), normal blending
     c.globalCompositeOperation = 'source-over';
     for (let i = smoke.length - 1; i >= 0; i--) {
       const p = smoke[i];
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      p.size += 40 * dpr * dt;
+      p.size += 40 * q * dt;
       p.life -= dt / 3.2;
       if (p.life <= 0) {
-        smoke.splice(i, 1);
+        smoke[i] = smoke[smoke.length - 1];
+        smoke.pop();
         continue;
       }
-      const g = c.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size);
-      g.addColorStop(0, `rgba(120,120,128,${0.22 * p.life})`);
-      g.addColorStop(1, 'rgba(120,120,128,0)');
-      c.fillStyle = g;
-      c.fillRect(p.x - p.size, p.y - p.size, p.size * 2, p.size * 2);
+      c.globalAlpha = 0.4 * p.life;
+      c.drawImage(S.smoke, p.x - p.size, p.y - p.size, p.size * 2, p.size * 2);
     }
-    // flames, additive
     c.globalCompositeOperation = 'lighter';
     for (let i = flames.length - 1; i >= 0; i--) {
       const p = flames[i];
@@ -646,18 +668,15 @@ export function pyro(duration = 3600) {
       p.vx *= Math.exp(-1.5 * dt);
       p.life -= dt * 1.7;
       if (p.life <= 0) {
-        flames.splice(i, 1);
+        flames[i] = flames[flames.length - 1];
+        flames.pop();
         continue;
       }
       const r = p.size * (0.5 + 1.1 * p.life * (1 - p.life) + 0.5 * p.life);
-      const g = c.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-      const hot = p.life > 0.6;
-      g.addColorStop(0, hot ? `rgba(255,248,210,${0.9 * p.life})` : `rgba(255,190,80,${0.8 * p.life})`);
-      g.addColorStop(0.45, `rgba(255,120,20,${0.55 * p.life})`);
-      g.addColorStop(1, 'rgba(200,30,0,0)');
-      c.fillStyle = g;
-      c.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+      c.globalAlpha = Math.min(1, p.life * 1.1);
+      c.drawImage(p.life > 0.6 ? S.hot : S.warm, p.x - r, p.y - r, r * 2, r * 2);
     }
+    c.globalAlpha = 1;
     if (el < duration || flames.length || smoke.length) pyroRaf = requestAnimationFrame(frame);
     else c.clearRect(0, 0, W, H);
   };
