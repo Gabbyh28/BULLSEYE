@@ -2186,3 +2186,17 @@ html.in-game.tv .view-game { height: 100dvh; }
 [data-tone='light'] .backdrop .glow, [data-theme='daylight'] .backdrop .glow { mix-blend-mode: normal; opacity: .5; }
 /* in the game, the board hangs in the stage's spotlight */
 .view-game .stage-light { background: radial-gradient(ellipse 60% 55% at 50% 42%, rgba(255, 244, 222, .16), transparent 70%); }
+
+/* ───────────── the commentator's caption ───────────── */
+.commentary { position: absolute; left: 50%; bottom: 5%; z-index: 6; transform: translateX(-50%); width: max-content; max-width: min(88%, 620px);
+  display: flex; align-items: center; gap: .6rem; padding: .55rem .95rem .55rem .6rem; border-radius: 12px; pointer-events: none;
+  background: linear-gradient(180deg, rgba(10, 12, 18, .9), rgba(10, 12, 18, .78)); border: 1px solid rgba(255, 255, 255, .12); border-inline-start: 3px solid var(--player, var(--accent));
+  box-shadow: 0 14px 34px rgba(0, 0, 0, .45); color: #fff; font-size: clamp(.86rem, 1.7vw, 1.02rem); line-height: 1.35; font-weight: 500;
+  animation: commIn .4s cubic-bezier(.2, .8, .2, 1) both; }
+.commentary i { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--player, var(--accent)); color: #0b0d12; }
+.commentary i .ico { width: 16px; height: 16px; }
+.commentary.out { animation: commOut .45s ease-in forwards; }
+@keyframes commIn { from { opacity: 0; transform: translate(-50%, 10px); } }
+@keyframes commOut { to { opacity: 0; transform: translate(-50%, 6px); } }
+.commentary-pick select { width: 100%; min-height: 40px; padding: .4rem .6rem; border-radius: 10px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text); font: inherit; font-size: .9rem; }
+.commentary.float { position: fixed; bottom: auto; top: calc(var(--topbar-h, 64px) + 10px); z-index: 70; }

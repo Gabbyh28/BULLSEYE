@@ -15,6 +15,7 @@ import { BADGES, badgeById, earnedBadges } from './achievements.js';
 import { createLeague, applyResult, leagueTable, playerOfMonth, fixturesLeft, seasonDone } from './league.js';
 import { initClips, hasClip, hasOwnClip, clipUrl, clipCut, saveClip, removeClip, playClip, clipsLock, unlockClips, lockClips, prefetchClip } from './clips.js';
 import { hostRoom, joinRoom, qrSvg, remoteUrl, remoteCodeFromHash } from './remote.js';
+import { PERSONALITIES, line as commentLine, turnMoment, checkoutMoment, startMoment, endMoment } from './commentary.js';
 
 const data = load();
 
@@ -196,6 +197,7 @@ function icon(name) {
     dart: '<path d="M3 21l7-7"/><path d="M10 14l3.5-3.5"/><path d="M13.5 10.5 16 5l3 3-5.5 2.5"/><path d="M16 5l3-2 2 2-2 3"/>',
     palette: '<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4-4-7.4-9-7.4Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>',
     film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
     pad: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   }[name];
@@ -239,6 +241,7 @@ function destroyBoards() {
 }
 
 function go(view) {
+  document.querySelectorAll('.commentary').forEach((n) => n.remove());
   document.documentElement.classList.toggle('in-game', view === 'game');
   state.cinematic = false;
   closePhotoMenu();
@@ -1181,11 +1184,17 @@ function celebrate(events, after, player) {
     /* preview only */
   }
   callGameShot({ names, matchOver, checkout: has('checkout') ? record.startScore : 0, lang: getLang() });
+  setTimeout(() => commentate(finishMoment(events, after, record, winners, matchOver), { force: true }), 2300);
   if (matchOver) setTimeout(() => pyro(3800), 350);
   state.board?.bigMoment?.('win', winners[0]?.color);
 }
 
 function handleEvents(events, before, after, player) {
+  if (events.includes('turn-end') && !after.winners) {
+    const rec = after.turns.at(-1);
+    const m = rec && turnMoment(rec, turnContext(before, after, rec));
+    if (m) setTimeout(() => commentate(m), events.includes('180') ? 2600 : events.includes('bust') ? 1500 : 1200);
+  }
   const host = $('#callouts');
   const name = pinfo(player.pid).name;
   const record = after.turns.at(-1);
@@ -1292,6 +1301,90 @@ function announceTurn() {
   const p = activePlayer(L);
   const require = isX01(L.mode) && p.score <= 170 && checkout(p.score, 3, L.doubleOut) ? p.score : 0;
   callUpNext({ require, lang: getLang() });
+  const m = match();
+  if (!m.history.length && !L.turns.length && state.openedMatch !== m.started) {
+    state.openedMatch = m.started;
+    setTimeout(() => commentate(openingMoment(m), { force: true }), 700);
+  }
+}
+
+/* ───────────────────────── the commentator ───────────────────────── */
+
+const commentary = { lastTurn: -9 };
+
+/** Say a line from the commentator and show it as a caption. Ordinary moments only some of the time. */
+function commentate(moment, { force = false } = {}) {
+  if (!moment || !prefs.commentary || prefs.commentary === 'off' || state.view !== 'game') return;
+  const turnNo = (match()?.legNo ?? 0) * 1000 + (leg()?.turns.length ?? 0);
+  if (!force && !moment.big && (turnNo - commentary.lastTurn < 2 || Math.random() > 0.45)) return;
+  const text = commentLine(moment.situation, moment.vars, { lang: getLang(), personality: prefs.commentary });
+  if (!text) return;
+  commentary.lastTurn = turnNo;
+  showCaption(text);
+  say(text, { rate: 1.03 });
+}
+
+/** A TV-style caption for the commentator's line, low on the board. */
+function showCaption(text) {
+  if (!$('.game')) return;
+  document.querySelectorAll('.commentary').forEach((c) => c.remove());
+  // on the board; floating at the top when the board is hidden (phone keypad mode)
+  const wrap = $('.board-wrap');
+  const onBoard = wrap && wrap.offsetParent !== null;
+  const host = onBoard ? wrap : document.body;
+  const n = document.createElement('div');
+  n.className = onBoard ? 'commentary' : 'commentary float';
+  n.dir = 'auto';
+  n.innerHTML = `<i aria-hidden="true">${icon('mic')}</i><span>${esc(text)}</span>`;
+  host.appendChild(n);
+  const ms = 2600 + text.length * 55;
+  setTimeout(() => n.classList.add('out'), ms);
+  setTimeout(() => n.remove(), ms + 500);
+}
+
+/** What the commentator needs to know about a finished turn. */
+function turnContext(before, after, rec) {
+  const name = pinfo(rec.thrower ?? rec.pid).name;
+  const st = data.stats[photoKey(name)];
+  const mine = after.turns.filter((t) => (t.thrower ?? t.pid) === (rec.thrower ?? rec.pid));
+  const earlier = mine.slice(0, -1);
+  const x01 = isX01(after.mode);
+  const scoreOf = (L, pid) => L.players.find((p) => p.pid === pid)?.score ?? 0;
+  const others = after.players.filter((p) => p.pid !== rec.pid);
+  const behindBy = x01 && others.length ? scoreOf(before, rec.pid) - Math.min(...others.map((p) => scoreOf(before, p.pid))) : 0;
+  const need = x01 ? rec.after : null;
+  return {
+    name,
+    x01,
+    need,
+    finishable: x01 && need <= 170 && !!checkout(need, 3, after.doubleOut),
+    best: Math.max(st?.bestTurn ?? 0, ...earlier.map((t) => t.counted)),
+    turns: (st?.turns ?? 0) + earlier.length,
+    t180: (st?.t180 ?? 0) + earlier.filter((t) => t.counted === 180).length,
+    behindBy,
+    aheadNow: x01 && others.length > 0 && others.every((p) => p.score > rec.after),
+    dartsAtDouble: x01 && !rec.bust && rec.startScore <= 40 && rec.darts.length === 3 ? 3 : 0,
+  };
+}
+
+/** The opening line: the head-to-head story for two players, or a welcome. */
+function openingMoment(m) {
+  const units = m.leg.players.map((p) => pinfo(p.pid));
+  if (units.length !== 2 || teamsOn() || prefs.walkOn) return startMoment(units[0]?.name);
+  return startMoment(units[0].name, units[1].name, rivalry(units[0].name, units[1].name, data.history));
+}
+
+/** The line for a won leg or match. */
+function finishMoment(events, after, record, winners, matchOver) {
+  const name = winners.map((w) => w.name).join(' & ');
+  const co = events.includes('checkout') ? record.startScore : 0;
+  if (co === 170 || (co >= 100 && !matchOver)) return checkoutMoment(co, name);
+  if (!matchOver) return co ? checkoutMoment(co, name) : { situation: 'legWin', vars: { name }, big: true };
+  const losers = after.players.filter((p) => !after.winners.includes(p.pid)).map((p) => pinfo(p.pid));
+  if (winners.length !== 1 || losers.length !== 1 || teamsOn()) return { situation: 'matchWin', vars: { name }, big: true };
+  const hist = match().history ?? [];
+  const whitewash = hist.length >= 1 && hist.every((h) => h.winners?.includes(after.winners[0]));
+  return { ...endMoment(name, losers[0].name, rivalry(name, losers[0].name, data.history), { whitewash }), big: true };
 }
 
 /** 180s and ton-plus scores light up the arena (3D) or flash the stage (2D). */
@@ -2425,6 +2518,9 @@ function openSettings() {
       </div>
       ${row('sound', t('sound'))}
       ${row('voice', t('voice'))}
+      <label class="field commentary-pick"><span class="label">${icon('mic')} ${t('commentator')}</span>
+        <select data-pref-select="commentary">${['off', ...PERSONALITIES].map((k) => `<option value="${k}" ${(prefs.commentary ?? 'classic') === k ? 'selected' : ''}>${t('comm_' + k)}</option>`).join('')}</select>
+      </label>
       <div class="voice-check">
         ${voicePicker()}
         <p class="voice-status" id="voice-status">${voiceLine()}</p>
@@ -2456,6 +2552,15 @@ function openSettings() {
       applyPrefs();
       $('#voice-status').innerHTML = voiceLine();
       say(prefs.lang === 'he' ? 'סגירה, והמשחק!' : 'Game shot, and the match!', { interrupt: true, force: true });
+      return;
+    }
+    if (e.target.dataset.prefSelect) {
+      prefs[e.target.dataset.prefSelect] = e.target.value;
+      save();
+      if (e.target.value !== 'off') {
+        const sample = commentLine('start', {}, { lang: getLang(), personality: e.target.value });
+        if (sample) say(sample, { interrupt: true, force: true });
+      }
       return;
     }
     const k = e.target.dataset.pref;
