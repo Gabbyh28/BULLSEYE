@@ -833,7 +833,8 @@ export class Board3D {
     if (this.dead) return;
     this.raf = requestAnimationFrame(this.loop);
     // a cinematic plays full screen even when the board itself is hidden (phone keypad mode)
-    if ((!this.visible && !this.cine && !this.stage) || document.hidden) return;
+    // paused while a player's video plays full screen, so the video gets the whole GPU
+    if (this.held || (!this.visible && !this.cine && !this.stage) || document.hidden) return;
     const raw = this.clock.getDelta();
     const dt = Math.min(0.05, raw);
     const t = this.clock.elapsedTime;
@@ -1056,6 +1057,12 @@ export class Board3D {
   }
 
   /* ───────────── winning-dart cinematic ───────────── */
+
+  /** Pause or resume rendering (used while a full-screen video plays over the board). */
+  hold(on) {
+    this.held = !!on;
+    if (!on) this.clock.getDelta(); // no time jump when rendering resumes
+  }
 
   gamePose() {
     const half = HOST_HALF * OVERSCAN;

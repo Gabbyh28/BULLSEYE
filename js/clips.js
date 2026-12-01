@@ -255,7 +255,18 @@ export function playClip(url, { name = '', color = '#f5c46b', title = '', skip =
       guard = setTimeout(() => finish(), Math.min(12, (endAt ?? v.duration ?? 6) + 1) * 1000);
       onStart?.();
     }, { once: true });
+    v.disablePictureInPicture = true;
+    v.disableRemotePlayback = true;
     v.src = url;
-    v.play().catch(() => finish());
+    // start only once the browser can play it through, so the first seconds don't stutter
+    let started = false;
+    const go = () => {
+      if (started || done) return;
+      started = true;
+      v.play().catch(() => finish());
+    };
+    v.addEventListener('canplaythrough', go, { once: true });
+    setTimeout(go, 1500);
+    v.load();
   });
 }

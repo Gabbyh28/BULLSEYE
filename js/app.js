@@ -1124,6 +1124,7 @@ async function winningSequence(pi, color, dart, throw3d, land2d) {
   try {
     const url = hasClip(pi.name) ? await clipUrl(pi.name) : null;
     if (url) {
+      state.board?.hold?.(true); // stop drawing the 3D board under the video
       // The video ends on a bullseye, so it only plays to the end when the winning dart really is one;
       // otherwise it stops mid-flight and the 3D board lands the dart in the real bed.
       const bull = dart.value === 25 && dart.mult === 2;
@@ -1138,9 +1139,11 @@ async function winningSequence(pi, color, dart, throw3d, land2d) {
         onStart: () => setTimeout(() => sfx.crowd(0.7), 1500),
       });
       state.clipMode = cut ? 'cut' : 'full';
+      state.board?.hold?.(false);
     }
   } catch (e) {
     console.warn('intro clip', e);
+    state.board?.hold?.(false);
   }
   if (state.board?.playWinningThrow) await throw3d();
   else land2d();
