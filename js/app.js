@@ -1,6 +1,6 @@
 // BULLSEYE — application shell, screens and game flow.
 import {
-  MODES, CRICKET_KEYS, isX01, modeInfo, makeDart, randomPointFor, checkout, createMatch, throwDart,
+  MODES, CRICKET_KEYS, isX01, modeInfo, makeDart, randomPointFor, scoreAt, checkout, createMatch, throwDart,
   nextTurn, commitLeg, activePlayer, currentThrower, targetsFor, aroundTarget, activeBracketMatch, legsTarget, setsTarget,
 } from './engine.js';
 import { Board, BOARD_SKINS } from './board.js';
@@ -15,6 +15,7 @@ import { BADGES, badgeById, earnedBadges } from './achievements.js';
 import { createLeague, applyResult, leagueTable, playerOfMonth, fixturesLeft, seasonDone } from './league.js';
 import { initClips, hasClip, hasOwnClip, clipUrl, clipCut, saveClip, removeClip, playClip, clipsLock, unlockClips, lockClips, prefetchClip } from './clips.js';
 import { hostRoom, joinRoom, qrSvg, remoteUrl, remoteCodeFromHash } from './remote.js';
+import { CAL_POINTS, DartDetector, calibrate as calibrateCam, openCamera, watchVideo, drawRings } from './camscore.js';
 import { PERSONALITIES, line as commentLine, turnMoment, checkoutMoment, startMoment, endMoment } from './commentary.js';
 
 const data = load();
@@ -197,6 +198,7 @@ function icon(name) {
     dart: '<path d="M3 21l7-7"/><path d="M10 14l3.5-3.5"/><path d="M13.5 10.5 16 5l3 3-5.5 2.5"/><path d="M16 5l3-2 2 2-2 3"/>',
     palette: '<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4-4-7.4-9-7.4Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    camera: '<path d="M3 8a2 2 0 0 1 2-2h2.5l1.5-2h6l1.5 2H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><circle cx="12" cy="13" r="3.5"/>',
     mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>',
     film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
     pad: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -1793,7 +1795,12 @@ function onRemoteMessage(msg) {
     const v = Number(msg.value);
     const m = Number(msg.mult);
     const ok = (v === 0 && m === 0) || (v >= 1 && v <= 20 && m >= 1 && m <= 3) || (v === 25 && (m === 1 || m === 2));
-    if (ok) onDart(manualDart(v, m));
+    if (!ok) return;
+    // a dart seen by a phone camera comes with where it landed; show it there if that agrees with the score
+    const x = Number(msg.x);
+    const y = Number(msg.y);
+    const at = Number.isFinite(x) && Number.isFinite(y) && Math.hypot(x, y) < 260 ? scoreAt(x, y) : null;
+    onDart(at && at.value === v && at.mult === (v ? m : 0) ? makeDart(v, m, x, y) : manualDart(v, m));
   } else if (msg.type === 'undo') undo();
   else if (msg.type === 'next') advance();
 }
@@ -1885,7 +1892,12 @@ function renderRemote(code) {
   main.innerHTML = `
     <section class="remote">
       <p class="rm-status" id="rm-status" role="status">${t('remoteConnecting')}</p>
+      <div class="seg rm-mode" role="tablist">
+        <button class="on" data-rmode="keypad">${icon('pad')} ${t('keypad')}</button>
+        <button data-rmode="camera">${icon('camera')} ${t('camScore')}</button>
+      </div>
       <div class="rm-card panel" id="rm-card"><p class="muted">${t('remoteWaiting')}</p></div>
+      <div class="cam panel" id="cam" hidden></div>
       <div class="keypad panel rm-keypad" id="rm-keypad"></div>
       <div class="rm-actions">
         <button class="btn ghost" data-rm="undo">${icon('undo')} ${t('undo')}</button>
@@ -1931,9 +1943,20 @@ function renderRemote(code) {
     if (!link?.send(msg)) status('lost');
     else haptic(12);
   };
+  const camera = cameraScorer({ send: (msg) => send(msg), state: () => last });
   main.onclick = (e) => {
     const b = e.target.closest('button');
     if (!b || b.disabled) return;
+    if (b.dataset.rmode) {
+      const cam = b.dataset.rmode === 'camera';
+      $$('[data-rmode]').forEach((x) => x.classList.toggle('on', x === b));
+      $('#rm-keypad').hidden = cam;
+      $('#cam').hidden = !cam;
+      if (cam) camera.start();
+      else camera.stop();
+      return;
+    }
+    if (b.dataset.cam) return camera.action(b.dataset.cam);
     if (b.dataset.mult) {
       mult = +b.dataset.mult;
       pad();
@@ -1947,9 +1970,245 @@ function renderRemote(code) {
       card(last);
     } else if (b.dataset.rm) send({ type: b.dataset.rm });
   };
-  joinRoom(code, { onState: card, onStatus: status })
+  joinRoom(code, { onState: (st) => (card(st), camera.onState(st)), onStatus: status })
     .then((l) => (link = l))
     .catch(() => status('error'));
+}
+
+/* ───────────────────────── phone camera scoring ───────────────────────── */
+
+const CAM_KEY = 'bullseye:camcal';
+
+/**
+ * The phone as a camera: calibrate on four doubles, then every dart the camera sees is sent
+ * to the big screen with where it landed. Pulling the darts out moves on to the next player.
+ */
+function cameraScorer({ send, state: hostState }) {
+  let stream = null;
+  let stopWatch = null;
+  let detector = null;
+  let wakeLock = null;
+  let taps = [];
+  let cal = null;
+  let mode = 'off'; // off | calibrate | confirm | watch | paused | error
+  let log = [];
+  let lastHit = null;
+
+  const el = () => $('#cam');
+  const video = () => $('#cam video');
+  const canvas = () => $('#cam canvas');
+
+  const render = (msg) => {
+    const host = el();
+    if (!host) return;
+    if (!host.querySelector('video')) {
+      host.innerHTML = `
+        <div class="cam-view"><video playsinline muted></video><canvas></canvas><b class="cam-badge" hidden></b></div>
+        <p class="cam-step" id="cam-step"></p>
+        <div class="cam-actions" id="cam-actions"></div>
+        <ol class="cam-log" id="cam-log"></ol>`;
+      host.querySelector('canvas').addEventListener('pointerdown', onTap);
+    }
+    const step = $('#cam-step');
+    const acts = $('#cam-actions');
+    const point = CAL_POINTS[taps.length];
+    if (mode === 'calibrate') {
+      step.innerHTML = `<b>${t('camCalStep', { n: taps.length + 1 })}</b> ${t('camCalTap', { d: point.label })}`;
+      acts.innerHTML = taps.length ? `<button class="btn ghost sm" data-cam="undoTap">${icon('undo')} ${t('undo')}</button>` : '';
+    } else if (mode === 'confirm') {
+      step.innerHTML = t('camConfirm');
+      acts.innerHTML = `<button class="btn ghost sm" data-cam="redo">${t('camRedo')}</button><button class="btn primary sm" data-cam="go">${t('camLooksRight')}</button>`;
+    } else if (mode === 'watch' || mode === 'paused') {
+      step.innerHTML = msg ?? (mode === 'paused' ? t('camPaused') : t('camWatching'));
+      acts.innerHTML = `<button class="btn ghost sm" data-cam="miss">${t('camMiss')}</button><button class="btn ghost sm" data-cam="pause">${mode === 'paused' ? t('camResume') : t('camPause')}</button><button class="btn ghost sm" data-cam="redo">${t('camRecal')}</button>`;
+    } else if (mode === 'error') {
+      step.innerHTML = msg ?? t('camNoCamera');
+      acts.innerHTML = `<button class="btn primary sm" data-cam="retry">${t('camRetry')}</button>`;
+    }
+    $('#cam-log').innerHTML = log.slice(-6).reverse().map((l) => `<li dir="ltr"><b>${esc(l.label)}</b><span>${esc(l.note ?? '')}</span></li>`).join('');
+    draw();
+  };
+
+  /** The overlay: taps while calibrating, the rings once calibrated, and the last dart. */
+  const draw = () => {
+    const c = canvas();
+    const v = video();
+    if (!c || !v?.videoWidth) return;
+    c.width = v.videoWidth;
+    c.height = v.videoHeight;
+    const x = c.getContext('2d');
+    x.clearRect(0, 0, c.width, c.height);
+    const u = c.width / 640;
+    if (cal && mode !== 'calibrate') drawRings(x, cal, { color: mode === 'confirm' ? 'rgba(79,209,197,.95)' : 'rgba(79,209,197,.45)', width: 2 * u });
+    x.fillStyle = '#ff4fa0';
+    for (const [tx, ty] of taps) {
+      x.beginPath();
+      x.arc(tx, ty, 7 * u, 0, Math.PI * 2);
+      x.fill();
+    }
+    if (lastHit && mode === 'watch') {
+      x.strokeStyle = '#f5c46b';
+      x.lineWidth = 3 * u;
+      x.beginPath();
+      x.arc(lastHit[0], lastHit[1], 12 * u, 0, Math.PI * 2);
+      x.stroke();
+    }
+  };
+
+  const onTap = (e) => {
+    if (mode !== 'calibrate') return;
+    const c = canvas();
+    const r = c.getBoundingClientRect();
+    taps.push([((e.clientX - r.left) / r.width) * c.width, ((e.clientY - r.top) / r.height) * c.height]);
+    haptic(10);
+    if (taps.length === 4) {
+      cal = calibrateCam(taps);
+      mode = cal ? 'confirm' : 'calibrate';
+      if (!cal) taps = [];
+    }
+    render();
+  };
+
+  const save = () => {
+    try {
+      const v = video();
+      localStorage.setItem(CAM_KEY, JSON.stringify({ taps, w: v.videoWidth, h: v.videoHeight }));
+    } catch {
+      /* private mode */
+    }
+  };
+
+  const restore = () => {
+    try {
+      const s = JSON.parse(localStorage.getItem(CAM_KEY) || 'null');
+      const v = video();
+      if (s?.taps?.length === 4 && s.w === v.videoWidth && s.h === v.videoHeight) {
+        taps = s.taps;
+        cal = calibrateCam(taps);
+        return !!cal;
+      }
+    } catch {
+      /* ignore */
+    }
+    return false;
+  };
+
+  const watch = () => {
+    stopWatch?.();
+    mode = 'watch';
+    detector = new DartDetector({
+      cal,
+      onDart: (dart, info) => {
+        const st = hostState();
+        if (mode !== 'watch') return;
+        if (st?.busy || st?.winner) {
+          log.push({ label: dart.label, note: t('camIgnored') });
+          return render();
+        }
+        lastHit = info.image;
+        log.push({ label: dart.label });
+        window.dispatchEvent(new CustomEvent('bullseye:camdart', { detail: { label: dart.label, info } }));
+        send({ type: 'dart', value: dart.value, mult: dart.mult, x: dart.x, y: dart.y });
+        badge(dart.label);
+        render(`${t('camSaw')} <b dir="ltr">${esc(dart.label)}</b>`);
+      },
+      onClear: () => {
+        lastHit = null;
+        log.push({ label: '↺', note: t('camCleared') });
+        window.dispatchEvent(new CustomEvent('bullseye:camdart', { detail: { label: 'CLEAR' } }));
+        // darts pulled out after a full turn: next player
+        if (hostState()?.turnDone) send({ type: 'next' });
+        render(t('camCleared'));
+      },
+      onState: (s) => {
+        if (mode === 'watch' && s === 'blocked') render(t('camBlocked'));
+        else if (mode === 'watch' && s === 'watching') render();
+      },
+    });
+    stopWatch = watchVideo(video(), detector);
+    render();
+  };
+
+  const badge = (label) => {
+    const b = $('#cam .cam-badge');
+    if (!b) return;
+    b.textContent = label;
+    b.hidden = false;
+    b.classList.remove('pop');
+    void b.offsetWidth;
+    b.classList.add('pop');
+    clearTimeout(badge.t);
+    badge.t = setTimeout(() => (b.hidden = true), 1800);
+  };
+
+  const start = async () => {
+    render();
+    if (stream) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      mode = 'error';
+      return render(t('camNoCamera'));
+    }
+    try {
+      stream = await openCamera(video());
+      try {
+        wakeLock = await navigator.wakeLock?.request('screen');
+      } catch {
+        /* optional */
+      }
+      if (restore()) {
+        mode = 'confirm';
+      } else {
+        taps = [];
+        cal = null;
+        mode = 'calibrate';
+      }
+      render();
+    } catch (e) {
+      mode = 'error';
+      render(e?.name === 'NotAllowedError' ? t('camDenied') : t('camNoCamera'));
+    }
+  };
+
+  const stop = () => {
+    stopWatch?.();
+    stopWatch = null;
+    stream?.getTracks().forEach((tr) => tr.stop());
+    stream = null;
+    wakeLock?.release?.().catch(() => {});
+    wakeLock = null;
+    if (mode !== 'error') mode = 'off';
+  };
+
+  const action = (a) => {
+    if (a === 'undoTap') taps.pop();
+    else if (a === 'redo') {
+      stopWatch?.();
+      taps = [];
+      cal = null;
+      lastHit = null;
+      mode = 'calibrate';
+    } else if (a === 'go') {
+      save();
+      watch();
+      return;
+    } else if (a === 'pause') {
+      mode = mode === 'paused' ? 'watch' : 'paused';
+      if (mode === 'watch') detector?.reset();
+    } else if (a === 'miss') {
+      send({ type: 'dart', value: 0, mult: 0 });
+      log.push({ label: t('miss') });
+    } else if (a === 'retry') {
+      stop();
+      start();
+      return;
+    }
+    render();
+  };
+
+  /** The big screen moved on (undo, next player…): keep the detector's picture of the board. */
+  const onState = () => {};
+
+  return { start, stop, action, onState };
 }
 
 /* ───────────────────────── fix one dart ───────────────────────── */

@@ -24,6 +24,8 @@ A live darts scorer with a real-time 3D dartboard (WebGL, falling back to a hand
 - **Back up & restore:** save players, photos, stats and history to a file and load them on any device
 - **Player photos, saved to names:** tap an avatar to add a photo (or take one on a phone). It is saved to that name on the device, so typing the name again brings the photo back; it shows on the scoreboard, results, stats and winner banner
 - **Walk-on intros:** before a match, spotlights, each player's photo and career numbers, the caller's introduction, a face-off for two players, then GAME ON (skippable; can be turned off). One-on-one face-offs show the rivalry: head-to-head record, last five results and current streak, read out by the caller
+- **Camera scoring:** stand a phone facing the board, scan the big-screen QR code and choose Camera. Tap the middle of four doubles (20, 6, 3, 11) to calibrate, check the drawn rings sit on the board, and throw: the phone spots each new dart, finds its point (the thin end; or the end that doesn't quiver; or the way the darts in the board lean), maps it through the calibration to real board millimetres and sends the score and the spot to the big screen. Pulling the darts out moves on to the next player. Darts that miss the board have a button; anything misread can be fixed on the big screen or undone. Works at an angle; needs https (the live site is)
+- **Commentator:** a scripted co-commentator beside the caller, with four personalities (TV classic, Hype, Friendly roast, Dry wit) in English and Hebrew. It knows your group: head-to-head records and streaks at the start, first-ever 180s, personal bests, comebacks, missed doubles, big finishes, broken streaks and whitewashes. Lines are spoken after the caller and shown as a TV caption (Settings → Commentator)
 - **Big-screen mode + phone scoring:** a broadcast layout for a TV or laptop with a QR code; phones that scan it get a scoring keypad and the live score (peer-to-peer via PeerJS)
 - **TV-night atmosphere:** 180s strobe the arena in the player's colour with a crowd roar; a caller with personality; a soft chime on every turn change; and the winning-dart cinematic: the thrower, in their colours and wearing their photo or emoji as a face, sights down the dart before a slow-motion throw in front of the crowd
 - **Hebrew (RTL) and English**, mobile-first layout, fullscreen, autosave and resume
@@ -51,6 +53,8 @@ npm test
 | File | What it does |
 | --- | --- |
 | `js/engine.js` | Pure rules engine: board geometry, all game modes, checkouts, legs/sets, brackets |
+| `js/camscore.js` | Camera scoring: calibration homography, real-board scoring, change detection, dart blob analysis (point, lean, quiver), the phone camera loop |
+| `js/commentary.js` | The commentator: 470 lines in four personalities and two languages, and the rules that pick a moment for a turn, a finish, an opening or an ending |
 | `js/board3d.js` | 3D board (three.js): PBR sisal and chrome spider, LED surround, spotlights with beams, cached shadows, adaptive resolution, flying 3D darts |
 | `js/hand.js` | Rigged hand for the winning-dart cinematic, posed into a dart grip with forward kinematics and a small IK pinch |
 | `js/dartstyle.js` | Flight artwork and barrel finishes, shared by the 3D darts and the customiser preview |
@@ -71,6 +75,8 @@ npm test
 | `tests/engine.test.mjs` | Rules-engine tests: board geometry, checkouts, every game mode, formats, undo safety, teams |
 | `tests/league.test.mjs` | League fixtures, results, table order and Player of the Month |
 | `tests/achievements.test.mjs` | Badge rules: turn, checkout, leg and match badges, no repeats |
+| `tests/camscore.test.mjs` | Homography and calibration, real-board scoring, camera darts shown in the same bed, dart shape, and the detector on a synthetic board |
+| `tests/commentary.test.mjs` | Every personality has every situation in both languages, slots fill, Hebrew numbers, no repeats, and which moment a turn produces |
 | `tests/storage.test.mjs` | Checkout %, per-double hit rates, team stats, rivalry records, head-to-head, backup round trip, and cleaning of hostile backup files |
 | `css/styles.css` | Themes, layout and motion |
 
