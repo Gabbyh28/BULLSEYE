@@ -13,6 +13,9 @@ let shipped = null; // name key -> { file, type, enc } for clips that ship with 
 let known = new Set(); // name keys that have a clip on this device
 let sealed = null; // encrypted manifest (public site): { kdf, index }
 let aesKey = null; // unlocked key for the encrypted clips
+let anon = []; // shared clips of a faceless thrower, for players without their own: [{ file, cut }]
+let lastAnon = -1;
+let anonWarm = false;
 const KEY_STORE = 'bullseye:clipkey';
 const subtle = () => globalThis.crypto?.subtle;
 const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -52,6 +55,13 @@ async function tx(mode, fn) {
 
 /** Load which players have clips (device and shipped). Call once at start. */
 export async function initClips() {
+  try {
+    const res = await fetch('players/anon/clips.json', { cache: 'no-cache' });
+    const m = res.ok ? await res.json() : null;
+    anon = (Array.isArray(m?.clips) ? m.clips : []).filter((c) => /^players\/anon\/[\w.-]+\.mp4$/.test(c?.file)).map((c) => ({ file: c.file, cut: Number.isFinite(c.cut) && c.cut > 0 ? c.cut : null }));
+  } catch {
+    anon = [];
+  }
   try {
     const keys = await tx('readonly', (s) => s.getAllKeys());
     known = new Set(keys);
@@ -178,6 +188,22 @@ export const clipCut = (name) => (ownCopy.has(key(name)) ? null : shipped?.[key(
 /** Fetch and decrypt a player's clip ahead of time, so the winning dart is not kept waiting. */
 export function prefetchClip(name) {
   if (hasClip(name)) clipUrl(name).catch(() => {});
+  else if (anon.length && !anonWarm) {
+    anonWarm = true; // the shared clips, into the browser's cache
+    anon.forEach((c) => fetch(c.file).catch(() => {}));
+  }
+}
+
+/** Are there shared clips for players without their own? */
+export const hasAnonClips = () => anon.length > 0;
+
+/** One of the shared clips, never the same one twice in a row: { url, cut }. */
+export function anonClip() {
+  if (!anon.length) return null;
+  let i = Math.floor(Math.random() * anon.length);
+  if (anon.length > 1 && i === lastAnon) i = (i + 1) % anon.length;
+  lastAnon = i;
+  return { url: anon[i].file, cut: anon[i].cut };
 }
 
 /** Save a video file as this player's clip. */

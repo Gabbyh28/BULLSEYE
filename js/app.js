@@ -13,9 +13,10 @@ import { FLIGHTS, BARRELS, drawFlight, drawDartPreview } from './dartstyle.js';
 import { PRESETS, WALLS, installTheme, expandTheme } from './themes.js';
 import { BADGES, badgeById, earnedBadges } from './achievements.js';
 import { createLeague, applyResult, leagueTable, playerOfMonth, fixturesLeft, seasonDone } from './league.js';
-import { initClips, hasClip, hasOwnClip, clipUrl, clipCut, saveClip, removeClip, playClip, clipsLock, unlockClips, lockClips, prefetchClip } from './clips.js';
+import { initClips, hasClip, hasOwnClip, clipUrl, clipCut, saveClip, removeClip, playClip, clipsLock, unlockClips, lockClips, prefetchClip, hasAnonClips, anonClip } from './clips.js';
 import { hostRoom, joinRoom, qrSvg, remoteUrl, remoteCodeFromHash } from './remote.js';
 import { playerCard, stinger, legStats, legNumbers } from './broadcast.js';
+import { ceremony } from './ceremony.js';
 import { CAL_POINTS, DartDetector, calibrate as calibrateCam, openCamera, watchVideo, drawRings } from './camscore.js';
 import { PERSONALITIES, line as commentLine, turnMoment, checkoutMoment, startMoment, endMoment } from './commentary.js';
 
@@ -1096,7 +1097,7 @@ function onDart(dart) {
   // The winning dart gets the full cinematic on the 3D board.
   // A player with an intro video gets it first: their real throw, then the 3D flight.
   const thrower = pinfo(currentThrower(before));
-  if (next.winners && prefs.motion !== 'off' && (state.board?.playWinningThrow || hasClip(thrower.name))) {
+  if (next.winners && prefs.motion !== 'off' && (state.board?.playWinningThrow || hasClip(thrower.name) || hasAnonClips())) {
     state.cinematic = true;
     updateGame({ popDart: next.turn.length - 1 });
     const pi = thrower;
@@ -1144,13 +1145,16 @@ function onDart(dart) {
 async function winningSequence(pi, color, dart, throw3d, land2d) {
   state.clipMode = false;
   try {
-    const url = hasClip(pi.name) ? await clipUrl(pi.name) : null;
+    // their own video, or one of the shared ones (a faceless thrower) for everyone else
+    const own = hasClip(pi.name) ? await clipUrl(pi.name) : null;
+    const shared = own ? null : anonClip();
+    const url = own ?? shared?.url;
     if (url) {
       state.board?.hold?.(true); // stop drawing the 3D board under the video
       // The video ends on a bullseye, so it only plays to the end when the winning dart really is one;
       // otherwise it stops mid-flight and the 3D board lands the dart in the real bed.
       const bull = dart.value === 25 && dart.mult === 2;
-      const cut = bull ? null : clipCut(pi.name); // 2D board too: the dart then lands on the 2D board
+      const cut = bull ? null : own ? clipCut(pi.name) : shared.cut; // 2D board too: the dart then lands on the 2D board
       await playClip(url, {
         endAt: cut,
         name: pi.name,
@@ -1222,20 +1226,6 @@ function handleEvents(events, before, after, player) {
       confetti(220);
       call180(getLang());
       bigMoment('max', pinfo(player.pid).color);
-      if (state.board?.playBulletTime && prefs.motion !== 'off') {
-        // C. bullet time: hold the game while the camera circles the three darts
-        clearTimeout(state.autoTimer);
-        state.cinematic = true;
-        const thr = pinfo(record?.thrower ?? player.pid) ?? pinfo(player.pid);
-        setTimeout(() => {
-          state.board
-            .playBulletTime({ title: '180', name: thr.name, color: pinfo(player.pid).color, avatar: face(thr), skip: t('skip'), detail: t('bulletDetail') })
-            .then(() => {
-              state.cinematic = false;
-              if (prefs.autoNext && leg()?.turnDone && !leg().winners) state.autoTimer = setTimeout(() => advance(), 700);
-            });
-        }, 900);
-      }
     }, 260);
   } else if (has('ton') && record) {
     setTimeout(() => {
@@ -1403,6 +1393,53 @@ function showLegStatsGraphic() {
   );
 }
 
+/* ───────────────────────── the trophy ceremony ───────────────────────── */
+
+/** The match winner on the podium: the trophy rises, their name on the plate, the match in numbers. */
+function showCeremony(next, outcome) {
+  const m = match();
+  const L = leg();
+  const ids = outcome.winners;
+  const units = ids.map(pinfo);
+  const name = units.map((u) => u.name).join(' & ');
+  const faces = units.length === 1 && units[0].mates ? units[0].mates.map(face) : units.map(face);
+  const x01 = isX01(m.config.mode);
+  const turns = (next.legLog ?? []).flatMap((l) => l.turns).filter((x) => ids.includes(x.pid));
+  const darts = turns.reduce((a, x) => a + x.darts.length, 0);
+  const pts = turns.reduce((a, x) => a + x.counted, 0);
+  const stats = [];
+  const other = L.players.length === 2 && ids.length === 1 ? L.players.find((p) => p.pid !== ids[0])?.pid : null;
+  if (m.config.format === 'legs' && other != null) {
+    const sets = setsTarget(m.config) > 1;
+    const w = sets ? next.setWins : next.legWins;
+    stats.push([sets ? t('sets') : t('legs'), `${w?.[ids[0]] ?? 0}–${w?.[other] ?? 0}`]);
+  }
+  if (x01 && darts) stats.push([t('bcAvg'), ((pts / darts) * 3).toFixed(1)]);
+  if (x01) stats.push(['180s', turns.filter((x) => x.counted === 180).length]);
+  const co = Math.max(0, ...turns.filter((x) => x.checkout).map((x) => x.startScore));
+  if (x01 && co) stats.push([t('bcCheckout'), co]);
+  stats.push([t('darts'), darts]);
+  const he = getLang() === 'he';
+  return ceremony(
+    {
+      kicker: outcome.type === 'tournament' ? t('cerTournament') : t('cerChampion'),
+      name,
+      faces,
+      color: units[0]?.color,
+      sub: modeTitle(m.config.mode),
+      stats,
+      onReveal: () => {
+        sfx.fanfare(true);
+        sfx.crowd(1);
+        confetti(300);
+        pyro(4200);
+      },
+      caller: () => say(he ? `גבירותיי ורבותיי, הגביע הולך ${/^[A-Za-z0-9]/.test(name) ? 'ל-' : 'ל'}${name}!` : `Ladies and gentlemen, your champion, ${name}!`, { interrupt: true, rate: 0.95 }),
+    },
+    { continueLabel: t('bcContinue') },
+  );
+}
+
 /* ───────────────────────── the commentator ───────────────────────── */
 
 const commentary = { lastTurn: -9 };
@@ -1498,12 +1535,12 @@ function bigMoment(kind, color) {
 }
 
 function undo() {
-  if (state.cinematic || !state.board || $('.bc-stats')) return;
+  if (state.cinematic || !state.board || $('.bc-stats, .cer')) return;
   clearTimeout(state.autoTimer);
   const prev = state.undo.pop();
   if (!prev) return;
   data.match = prev;
-  state.statsShown = null;
+  state.statsShown = state.ceremonyShown = null;
   closeModal();
   state.board.showDarts(leg().turn, pinfo(activePlayer(leg()).pid).color, styleOf(throwerInfo().name));
   save();
@@ -2645,13 +2682,17 @@ function bindWorm() {
 
 function showResult() {
   const m = match();
-  if (!m || !leg().winners || $('.modal.open') || $('.bc-stats')) return;
+  if (!m || !leg().winners || $('.modal.open') || $('.bc-stats') || $('.cer')) return;
   const statsKey = `${m.started}:${m.legNo}`;
   if (broadcastOn() && isX01(leg().mode) && state.statsShown !== statsKey && state.view === 'game') {
     state.statsShown = statsKey;
     return showLegStatsGraphic().then(showResult);
   }
   const { match: next, outcome } = commitLeg(m);
+  if (['match', 'tournament'].includes(outcome.type) && state.ceremonyShown !== statsKey && state.view === 'game' && prefs.motion !== 'off') {
+    state.ceremonyShown = statsKey;
+    return showCeremony(next, outcome).then(showResult);
+  }
   // badges are only worked out here and saved when the result is accepted, so undo takes them back
   let badges = [];
   try {
@@ -3512,7 +3553,7 @@ function favBeds(s) {
 /* ───────────────────────── keyboard ───────────────────────── */
 
 function onKey(e) {
-  if (e.target.matches('input, textarea, select') || state.cinematic || $('.bc-stats')) return;
+  if (e.target.matches('input, textarea, select') || state.cinematic || $('.bc-stats, .cer')) return;
   if (e.key === 'Escape' && document.querySelector('.photo-menu')) return closePhotoMenu();
   if (e.key === 'Escape' && $('.modal.open') && state.modalDismissable) return closeModal();
   if (state.view !== 'game') return;
