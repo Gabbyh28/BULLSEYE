@@ -15,7 +15,7 @@ import { BADGES, badgeById, earnedBadges } from './achievements.js';
 import { createLeague, applyResult, leagueTable, playerOfMonth, fixturesLeft, seasonDone } from './league.js';
 import { initClips, hasClip, hasOwnClip, clipUrl, clipCut, saveClip, removeClip, playClip, clipsLock, unlockClips, lockClips, prefetchClip } from './clips.js';
 import { hostRoom, joinRoom, qrSvg, remoteUrl, remoteCodeFromHash } from './remote.js';
-import { scorebug, playerCard, stinger, legStats, legNumbers } from './broadcast.js';
+import { playerCard, stinger, legStats, legNumbers } from './broadcast.js';
 import { CAL_POINTS, DartDetector, calibrate as calibrateCam, openCamera, watchVideo, drawRings } from './camscore.js';
 import { PERSONALITIES, line as commentLine, turnMoment, checkoutMoment, startMoment, endMoment } from './commentary.js';
 
@@ -1074,7 +1074,7 @@ function manualDart(v, m) {
 
 function onDart(dart) {
   const m = match();
-  if (!m || m.finished || leg().winners || $('.modal.open') || state.cinematic) return;
+  if (!m || !state.board || m.finished || leg().winners || $('.modal.open') || $('.bc-stats') || state.cinematic) return;
   if (leg().turnDone) advance(true);
   clearTimeout(state.autoTimer);
   state.undo.push(clone(m));
@@ -1086,6 +1086,7 @@ function onDart(dart) {
   const before = leg();
   const player = activePlayer(before);
   const { leg: next, events } = throwDart(before, dart);
+  hidePlayerCard();
   m.leg = next;
   const color = pinfo(player.pid).color;
   const style = styleOf(throwerInfo(before).name);
@@ -1272,7 +1273,7 @@ function handleEvents(events, before, after, player) {
 function advance(silent = false) {
   clearTimeout(state.autoTimer);
   const m = match();
-  if (!m || !leg().turnDone || leg().winners) return;
+  if (!m || !state.board || !leg().turnDone || leg().winners) return;
   state.undo.push(clone(m));
   m.leg = nextTurn(leg());
   state.board.clearDarts(!silent);
@@ -1280,7 +1281,7 @@ function advance(silent = false) {
   updateGame();
   sfx.turn();
   sweepStage();
-  if (!silent) {
+  if (!silent && !playerCardShows()) {
     const p = throwerInfo();
     const unit = pinfo(activePlayer(leg()).pid);
     toast(`<span class="toast-av" style="--pc:${p.color}">${face(p)}</span><span><small>${unit.team ? esc(unit.name) : t('upNext')}</small><b>${esc(p.name)}</b></span>`);
@@ -1322,13 +1323,15 @@ function announceTurn() {
   }
   if (!m.history.length && !L.turns.length && state.openedMatch !== m.started) {
     state.openedMatch = m.started;
-    setTimeout(() => commentate(openingMoment(m), { force: true }), 700);
+    setTimeout(() => commentate(openingMoment(m), { force: true }), playerCardShows() ? 3400 : 700); // after the player card
   }
 }
 
 /* ───────────────────────── TV broadcast graphics ───────────────────────── */
 
 const broadcastOn = () => prefs.broadcast !== false;
+/** The player card lives on the stage, which phones hide in keypad mode: then the "up next" toast does its job. */
+const playerCardShows = () => broadcastOn() && $('.stage')?.offsetParent != null;
 
 /** A player's turns across the whole match so far (finished legs and this one), for the player card. */
 function matchTurns(pid) {
@@ -1336,37 +1339,10 @@ function matchTurns(pid) {
   return [...done, ...leg().turns].filter((x) => (x.thrower ?? x.pid) === pid);
 }
 
-/** The score bug: every player, legs and sets, the darts of this turn and the route home. */
-function renderBug() {
-  const stage = $('.stage');
-  if (!stage) return;
-  if (!broadcastOn()) {
-    stage.querySelector('.bc-bug')?.remove();
-    return;
-  }
-  const L = leg();
-  const m = match();
-  const cur = activePlayer(L);
-  const value = (p) => (L.mode === 'around' ? (p.progress > 21 ? '✓' : aroundTarget(p.progress) === 25 ? 'BULL' : aroundTarget(p.progress)) : L.mode === 'killer' ? p.lives : p.score);
-  const route = isX01(L.mode) && !L.turnDone && !L.winners && cur.score <= 170 ? checkout(cur.score, 3 - L.turn.length, L.doubleOut) : null;
-  scorebug(stage, {
-    title: modeTitle(L.mode),
-    legsLabel: m.config.format === 'single' ? '' : `${t('leg')} ${m.legNo}${legsTarget(m.config) > 1 ? ` · ${t('bcFirstTo', { n: legsTarget(m.config) })}` : ''}`,
-    showLegs: m.config.format !== 'single',
-    showSets: setsTarget(m.config) > 1,
-    routeLabel: t('checkout'),
-    route,
-    players: L.players.map((p) => {
-      const pi = pinfo(p.pid);
-      return { id: p.pid, name: pi.name, color: pi.color, face: face(pi), score: value(p), legs: m.legWins[p.pid] ?? 0, sets: m.setWins?.[p.pid] ?? 0, active: p === cur && !L.winners, darts: p === cur ? L.turn.map((d) => d.label) : [] };
-    }),
-  });
-}
-
 /** The lower-third for the player stepping up. */
 function showPlayerCard() {
   const L = leg();
-  if (!L || L.winners || L.turn.length || state.view !== 'game' || !broadcastOn()) return;
+  if (!L || L.winners || L.turn.length || state.view !== 'game' || !playerCardShows()) return;
   const p = activePlayer(L);
   const unit = pinfo(p.pid);
   const thr = throwerInfo(L);
@@ -1380,6 +1356,7 @@ function showPlayerCard() {
   if (x01 && t180) stats.push(['180s', t180]);
   if (match().config.format !== 'single') stats.push([t('legs'), match().legWins[p.pid] ?? 0]);
   const finish = x01 && p.score <= 170 && checkout(p.score, 3, L.doubleOut);
+  document.querySelectorAll('.board-wrap .commentary').forEach((c) => c.classList.add('out')); // both sit low on the stage
   playerCard($('.stage'), {
     name: thr.name,
     face: face(thr),
@@ -1388,6 +1365,14 @@ function showPlayerCard() {
     big: x01 ? p.score : null,
     bigLabel: finish ? t('bcRequires') : t('bcScore'),
     stats,
+  });
+}
+
+/** The player card makes way: the first dart is in, or the commentator speaks. */
+function hidePlayerCard() {
+  document.querySelectorAll('.bc-card:not(.out)').forEach((n) => {
+    n.classList.add('out');
+    setTimeout(() => n.remove(), 500);
   });
 }
 
@@ -1426,6 +1411,7 @@ const commentary = { lastTurn: -9 };
 function commentate(moment, { force = false } = {}) {
   if (!moment || !prefs.commentary || prefs.commentary === 'off' || state.view !== 'game') return;
   const turnNo = (match()?.legNo ?? 0) * 1000 + (leg()?.turns.length ?? 0);
+  if (commentary.match !== match()?.started) Object.assign(commentary, { match: match()?.started, lastTurn: -9 }); // a new match starts the count again
   if (!force && !moment.big && (turnNo - commentary.lastTurn < 2 || Math.random() > 0.45)) return;
   const text = commentLine(moment.situation, moment.vars, { lang: getLang(), personality: prefs.commentary });
   if (!text) return;
@@ -1438,6 +1424,7 @@ function commentate(moment, { force = false } = {}) {
 function showCaption(text) {
   if (!$('.game')) return;
   document.querySelectorAll('.commentary').forEach((c) => c.remove());
+  hidePlayerCard(); // both sit low on the stage
   // on the board; floating at the top when the board is hidden (phone keypad mode)
   const wrap = $('.board-wrap');
   const onBoard = wrap && wrap.offsetParent !== null;
@@ -1511,11 +1498,12 @@ function bigMoment(kind, color) {
 }
 
 function undo() {
-  if (state.cinematic) return;
+  if (state.cinematic || !state.board || $('.bc-stats')) return;
   clearTimeout(state.autoTimer);
   const prev = state.undo.pop();
   if (!prev) return;
   data.match = prev;
+  state.statsShown = null;
   closeModal();
   state.board.showDarts(leg().turn, pinfo(activePlayer(leg()).pid).color, styleOf(throwerInfo().name));
   save();
@@ -1543,7 +1531,6 @@ function updateGame(opts = {}) {
   renderKeypad();
   renderScores();
   renderFeed();
-  renderBug();
   persistUndo();
   state.room?.broadcast(remoteState());
 }
@@ -1893,7 +1880,7 @@ function remoteState() {
     bust: L.bust,
     hint: route ?? [],
     winner: L.winners ? L.winners.map((w) => pinfo(w).name).join(' & ') : '',
-    busy: !!state.cinematic || !!document.querySelector('.modal.open'),
+    busy: !!state.cinematic || !!document.querySelector('.modal.open, .bc-stats'),
     players: L.players.map((o) => ({ name: pinfo(o.pid).name, color: pinfo(o.pid).color, score: String(mainNumber(L, o)), on: o === p })),
   };
 }
@@ -2674,6 +2661,7 @@ function showResult() {
   }
   state.pending = { next, outcome, badges };
   const final = outcome.type === 'match' || outcome.type === 'tournament';
+  const sawStats = state.statsShown === statsKey;
   const winners = outcome.winners.map(pinfo);
   const L = leg();
   const title =
@@ -2708,10 +2696,10 @@ function showResult() {
       <div class="trophy">${final ? trophySVG() : `<span class="avatar xl" style="--pc:${winners[0].color}">${face(winners[0])}</span>`}</div>
       <span class="eyebrow">${modeTitle(m.config.mode)}${m.config.format !== 'single' ? ` · ${t('leg')} ${m.legNo}` : ''}</span>
       <h2><span class="winner-names">${winners.map((w) => `<b style="--pc:${w.color}">${esc(w.name)}</b>`).join(' & ')}</span><small>${title}</small></h2>
-      <table class="result-table">
+      ${sawStats && m.config.format === 'single' ? '' : `<table class="result-table">
         <thead><tr><th></th><th>${isX01(L.mode) ? t('avg') : t('points')}</th><th>${t('darts')}</th><th>${t('bestTurn')}</th>${m.config.format !== 'single' ? `<th>${t('legs')}</th>` : ''}</tr></thead>
         <tbody>${rows}</tbody>
-      </table>
+      </table>`}
       ${badges.length ? badgesUnlocked(badges, m) : ''}
       ${m.config.format === 'tournament' ? `<div class="bracket-wrap">${bracketHTML(next.bracket ?? m.bracket, m.roster)}</div>` : ''}
       <div class="result-actions">
@@ -2802,7 +2790,7 @@ function onResultClick(e) {
     sfx.turn();
     const p = throwerInfo();
     const unit = pinfo(activePlayer(leg()).pid);
-    if (!broadcastOn()) toast(`<span class="toast-av" style="--pc:${p.color}">${face(p)}</span><span><small>${unit.team ? esc(unit.name) : t('upNext')}</small><b>${esc(p.name)}</b></span>`);
+    if (!playerCardShows()) toast(`<span class="toast-av" style="--pc:${p.color}">${face(p)}</span><span><small>${unit.team ? esc(unit.name) : t('upNext')}</small><b>${esc(p.name)}</b></span>`);
     announceTurn();
   } else if (a === 'rematch') {
     const rm = data.match;
@@ -3524,7 +3512,7 @@ function favBeds(s) {
 /* ───────────────────────── keyboard ───────────────────────── */
 
 function onKey(e) {
-  if (e.target.matches('input, textarea') || state.cinematic) return;
+  if (e.target.matches('input, textarea, select') || state.cinematic || $('.bc-stats')) return;
   if (e.key === 'Escape' && document.querySelector('.photo-menu')) return closePhotoMenu();
   if (e.key === 'Escape' && $('.modal.open') && state.modalDismissable) return closeModal();
   if (state.view !== 'game') return;

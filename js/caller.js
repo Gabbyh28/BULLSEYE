@@ -8,6 +8,8 @@ const SLANG = {
 };
 
 const isHe = (lang) => lang === 'he';
+/** Hebrew "to {name}": a hyphen after the prefix when the name is written in Latin letters ("ל-Dan"). */
+const heTo = (name) => (/^[A-Za-z0-9]/.test(name) ? `ל-${name}` : `ל${name}`);
 
 /** The maximum: one natural, emphatic line. */
 export function call180(lang) {
@@ -31,7 +33,7 @@ export function callBust(lang) {
 export function callGameShot({ names, matchOver, checkout, lang }) {
   const he = isHe(lang);
   if (checkout === 170) say(he ? 'הדג הגדול! מאה שבעים!' : 'The big fish! One hundred and seventy!', { interrupt: true, rate: 0.95 });
-  const shot = he ? (matchOver ? `סגירה, והמשחק, ל${names}!` : `סגירה ל${names}!`) : matchOver ? `Game shot, and the match, ${names}!` : `Game shot, ${names}!`;
+  const shot = he ? (matchOver ? `סגירה, והמשחק, ${heTo(names)}!` : `סגירה ${heTo(names)}!`) : matchOver ? `Game shot, and the match, ${names}!` : `Game shot, ${names}!`;
   say(shot, { interrupt: checkout !== 170, rate: 0.95 });
 }
 

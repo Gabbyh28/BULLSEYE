@@ -2223,45 +2223,7 @@ html.in-game.tv .view-game { height: 100dvh; }
 /* ═══════════════ TV broadcast graphics ═══════════════ */
 :root { --bc-ink: #0a0e17; --bc-panel: rgba(9, 13, 22, .92); --bc-panel-2: rgba(18, 24, 38, .94); --bc-gold: #f5c46b; --bc-line: rgba(255, 255, 255, .09); }
 
-/* ── score bug ── */
-.bc-bug { position: absolute; z-index: 7; top: 8px; inset-inline-start: 8px; width: clamp(300px, 32%, 370px); pointer-events: none;
-  font-family: var(--display); color: #fff; filter: drop-shadow(0 14px 28px rgba(0, 0, 0, .5)); animation: bcIn .6s cubic-bezier(.2, .8, .2, 1) both; direction: ltr; }
-@keyframes bcIn { from { opacity: 0; transform: translateX(-24px); } }
-.bc-head { display: flex; align-items: center; gap: .55rem; height: 26px; padding: 0 .6rem 0 0; background: linear-gradient(90deg, var(--bc-gold), #e2a843); color: var(--bc-ink); clip-path: polygon(0 0, 100% 0, calc(100% - 10px) 100%, 0 100%); }
 .bc-logo { font-family: var(--display); font-weight: 900; letter-spacing: .14em; font-size: .78rem; }
-.bc-head .bc-logo { height: 100%; display: grid; place-items: center; padding: 0 .65rem; background: var(--bc-ink); color: var(--bc-gold); }
-.bc-title { font-weight: 800; letter-spacing: .08em; text-transform: uppercase; font-size: .82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bc-legs { margin-inline-start: auto; font-weight: 700; font-size: .74rem; letter-spacing: .06em; text-transform: uppercase; opacity: .75; white-space: nowrap; }
-.bc-rows { display: grid; }
-.bc-row { position: relative; display: flex; align-items: center; gap: .45rem; height: 39px; padding-inline-end: .2rem; background: var(--bc-panel); border-bottom: 1px solid var(--bc-line); overflow: hidden;
-  animation: bcRow .5s cubic-bezier(.2, .8, .2, 1) both; }
-.bc-row:nth-child(2) { animation-delay: .07s; } .bc-row:nth-child(3) { animation-delay: .14s; } .bc-row:nth-child(4) { animation-delay: .21s; }
-@keyframes bcRow { from { opacity: 0; transform: translateY(-8px); } }
-.bc-row::before { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, color-mix(in srgb, var(--pc) 30%, transparent), transparent 70%); opacity: 0; transition: opacity .35s; }
-.bc-row.on::before { opacity: 1; }
-.bc-row.on::after { content: ''; position: absolute; top: 0; bottom: 0; width: 40%; left: -40%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .12), transparent); animation: bcShine 2.8s ease-in-out infinite; }
-@keyframes bcShine { 0%, 55% { left: -40%; } 100% { left: 110%; } }
-.bc-on { position: relative; flex: none; width: 6px; align-self: stretch; background: var(--pc); opacity: .35; transition: opacity .3s; }
-.bc-row.on .bc-on { opacity: 1; box-shadow: 0 0 12px var(--pc); }
-.bc-face { position: relative; flex: none; width: 26px; height: 26px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; background: rgba(255, 255, 255, .08); box-shadow: 0 0 0 2px var(--pc); font-size: 1rem; }
-.bc-face img { width: 100%; height: 100%; object-fit: cover; }
-.bc-face .duo { display: flex; } .bc-face .duo span { width: 15px; overflow: hidden; }
-.bc-name { position: relative; flex: 1; min-width: 48px; font-size: 1.08rem; font-weight: 700; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase; unicode-bidi: plaintext; text-align: start; }
-.bc-darts { position: relative; display: flex; gap: 3px; }
-.bc-darts i { width: 25px; height: 20px; border-radius: 4px; display: grid; place-items: center; font-style: normal; font-size: .8rem; font-weight: 800; background: rgba(255, 255, 255, .05); color: rgba(255, 255, 255, .9); transition: background .2s; }
-.bc-row:not(.on) .bc-darts { visibility: hidden; }
-.bc-darts i.f { background: rgba(255, 255, 255, .14); animation: bcPop .3s cubic-bezier(.2, .9, .3, 1.5); }
-.bc-darts i.t { background: var(--bc-gold); color: var(--bc-ink); }
-.bc-darts i.d { background: #3ad1c0; color: var(--bc-ink); }
-@keyframes bcPop { from { transform: scale(.4); } }
-.bc-num { position: relative; flex: none; width: 26px; height: 100%; display: grid; place-items: center; font-size: 1.05rem; font-weight: 800; background: rgba(255, 255, 255, .06); color: var(--bc-gold); }
-.bc-score { position: relative; flex: none; min-width: 58px; height: 100%; display: grid; place-items: center; padding: 0 .35rem; font-size: 1.65rem; font-weight: 900; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
-.bc-row.on .bc-score { background: var(--pc); color: var(--bc-ink); text-shadow: none; }
-.bc-route { display: flex; align-items: center; gap: 4px; height: 0; overflow: hidden; padding: 0 .55rem; background: linear-gradient(90deg, #121a2a, #0d1320); transition: height .35s cubic-bezier(.2, .8, .2, 1); clip-path: polygon(0 0, 100% 0, calc(100% - 10px) 100%, 0 100%); }
-.bc-route.show { height: 30px; }
-.bc-route span { font-size: .72rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--bc-gold); margin-inline-end: .3rem; }
-.bc-route i { font-style: normal; font-weight: 800; font-size: .92rem; padding: .1rem .45rem; border-radius: 4px; background: rgba(245, 196, 107, .16); color: #ffe3a8; animation: bcPop .35s cubic-bezier(.2, .9, .3, 1.4) both; }
-.bc-route i:nth-child(3) { animation-delay: .06s; } .bc-route i:nth-child(4) { animation-delay: .12s; }
 
 /* ── player card (lower third) ── */
 .bc-card { position: absolute; z-index: 8; bottom: 14px; inset-inline-start: 10px; display: flex; align-items: stretch; max-width: min(520px, calc(100% - 20px)); pointer-events: none; direction: ltr;
@@ -2335,17 +2297,9 @@ html.in-game.tv .view-game { height: 100dvh; }
 .bc-go { justify-self: center; min-width: 180px; }
 
 @media (max-width: 899px) {
-  .bc-bug { width: min(62%, 300px); top: 6px; inset-inline-start: 6px; }
-  .bc-row { height: 34px; }
-  .bc-face { width: 22px; height: 22px; font-size: .8rem; }
-  .bc-name { font-size: .9rem; }
-  .bc-darts i { width: 24px; height: 18px; font-size: .68rem; }
-  .bc-score { min-width: 48px; font-size: 1.4rem; }
-  .bc-num { width: 20px; font-size: .9rem; }
   .bc-card-face { width: 56px; font-size: 1.6rem; }
   .bc-card-big strong { font-size: 1.8rem; }
   .bc-card { bottom: 8px; inset-inline-start: 6px; }
   .bc-stats.two .bc-srow { grid-template-columns: 52px 1fr 52px; gap: 8px; }
   .bc-srow strong { font-size: 1.25rem; }
 }
-@media (prefers-reduced-motion: reduce) { .bc-row.on::after { animation: none; } }

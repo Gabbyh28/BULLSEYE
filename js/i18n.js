@@ -146,7 +146,6 @@ const STR = {
     quality: '3D board (AAA graphics)',
     commentator: 'Commentator',
     broadcastSetting: 'TV broadcast graphics',
-    bcFirstTo: 'First to {n}',
     bcOnOche: 'On the oche',
     bcRequires: 'Requires',
     bcScore: 'Score',
@@ -535,7 +534,6 @@ const STR = {
     quality: 'לוח תלת־ממד (גרפיקה מתקדמת)',
     commentator: 'פרשן',
     broadcastSetting: 'גרפיקה בסגנון שידור טלוויזיה',
-    bcFirstTo: 'הראשון ל־{n}',
     bcOnOche: 'על הקו',
     bcRequires: 'נשארו',
     bcScore: 'ניקוד',
@@ -788,5 +786,10 @@ export const setLang = (l) => (lang = STR[l] ? l : 'en');
 export const getLang = () => lang;
 export function t(key, vars = {}) {
   const s = STR[lang][key] ?? STR.en[key] ?? key;
-  return s.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
+  // Hebrew: a one-letter prefix stuck to a name written in Latin letters takes a hyphen ("ל-Dan")
+  return s.replace(/\{(\w+)\}/g, (_, k, at) => {
+    const v = String(vars[k] ?? '');
+    const prefix = lang === 'he' && 'לבמהו'.includes(s[at - 1] ?? ' ') && !/[\u05d0-\u05ea]/.test(s[at - 2] ?? '');
+    return prefix && /^[A-Za-z0-9]/.test(v) ? `-${v}` : v;
+  });
 }

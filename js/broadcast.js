@@ -1,95 +1,10 @@
 // BULLSEYE — TV broadcast graphics. The on-screen package of a televised darts
-// final: the score bug, the player card at each turn, the stinger between legs
+// final: the player card at each turn, the stinger between legs
 // and the stats breakdown after a leg. Everything here takes plain data and
 // draws it; the game decides when.
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const reduced = () => matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-
-/** Count a number from one value to another (the score rolling down). */
-function roll(el, to, ms = 650) {
-  const from = Number(el.dataset.v ?? to);
-  el.dataset.v = to;
-  if (from === to || reduced() || !Number.isFinite(from) || !Number.isFinite(Number(to))) {
-    el.textContent = to;
-    return;
-  }
-  const t0 = performance.now();
-  cancelAnimationFrame(Number(el.dataset.raf));
-  const step = (now) => {
-    const k = Math.min(1, (now - t0) / ms);
-    const e = 1 - (1 - k) ** 3;
-    el.textContent = Math.round(from + (to - from) * e);
-    if (k < 1) el.dataset.raf = requestAnimationFrame(step);
-  };
-  el.dataset.raf = requestAnimationFrame(step);
-}
-
-/* ───────────── the score bug ───────────── */
-
-/**
- * The score graphic on the stage.
- *  data: { title, legsLabel, players: [{ id, name, color, face, score, legs, sets, active, darts: ['T20',…] }],
- *          route: ['T20','T19','D12'] | null, routeLabel }
- */
-export function scorebug(host, data) {
-  if (!host) return;
-  let bug = host.querySelector('.bc-bug');
-  if (!bug) {
-    bug = document.createElement('div');
-    bug.className = 'bc-bug';
-    bug.innerHTML = `<div class="bc-head"><b class="bc-logo">BULLSEYE</b><span class="bc-title"></span><span class="bc-legs"></span></div><div class="bc-rows"></div><div class="bc-route"></div>`;
-    host.appendChild(bug);
-  }
-  bug.querySelector('.bc-title').textContent = data.title ?? '';
-  bug.querySelector('.bc-legs').textContent = data.legsLabel ?? '';
-  bug.classList.toggle('has-legs', !!data.legsLabel);
-  const rows = bug.querySelector('.bc-rows');
-  const ids = data.players.map((p) => String(p.id)).join(',');
-  if (rows.dataset.ids !== ids) {
-    rows.dataset.ids = ids;
-    rows.innerHTML = data.players
-      .map(
-        (p) => `<div class="bc-row" data-id="${esc(p.id)}">
-          <i class="bc-on" aria-hidden="true"></i>
-          <span class="bc-face">${p.face}</span>
-          <span class="bc-name">${esc(p.name)}</span>
-          <span class="bc-darts" dir="ltr"><i></i><i></i><i></i></span>
-          ${data.showSets ? '<span class="bc-num bc-sets" dir="ltr"></span>' : ''}
-          ${data.showLegs ? '<span class="bc-num bc-legsn" dir="ltr"></span>' : ''}
-          <span class="bc-score" dir="ltr"></span>
-        </div>`,
-      )
-      .join('');
-  }
-  data.players.forEach((p) => {
-    const row = rows.querySelector(`[data-id="${CSS.escape(String(p.id))}"]`);
-    if (!row) return;
-    row.style.setProperty('--pc', p.color);
-    row.classList.toggle('on', !!p.active);
-    row.querySelector('.bc-face').innerHTML = p.face;
-    roll(row.querySelector('.bc-score'), p.score);
-    const sets = row.querySelector('.bc-sets');
-    if (sets) sets.textContent = p.sets ?? 0;
-    const legs = row.querySelector('.bc-legsn');
-    if (legs) legs.textContent = p.legs ?? 0;
-    const slots = row.querySelectorAll('.bc-darts i');
-    slots.forEach((s, i) => {
-      const v = p.active ? p.darts?.[i] ?? '' : '';
-      if (s.textContent !== v) {
-        s.textContent = v;
-        s.className = v ? `f ${v[0] === 'T' ? 't' : v[0] === 'D' || v === 'BULL' ? 'd' : ''}` : '';
-      }
-    });
-  });
-  const route = bug.querySelector('.bc-route');
-  const key = data.route?.join(' ') ?? '';
-  if (route.dataset.k !== key) {
-    route.dataset.k = key;
-    route.innerHTML = key ? `<span>${esc(data.routeLabel)}</span>${data.route.map((r) => `<i dir="ltr">${esc(r)}</i>`).join('')}` : '';
-    route.classList.toggle('show', !!key);
-  }
-}
 
 /* ───────────── the player card ───────────── */
 

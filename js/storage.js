@@ -288,6 +288,10 @@ export function readBackup(text) {
   const prefs = { ...base.prefs };
   for (const k of Object.keys(base.prefs)) if (typeof src.prefs?.[k] === typeof base.prefs[k] || (k === 'lang' && ['he', 'en'].includes(src.prefs?.lang))) prefs[k] = src.prefs[k];
   if (!THEMES.includes(prefs.theme) && prefs.theme !== 'custom') prefs.theme = base.prefs.theme;
+  if (!['off', 'classic', 'hype', 'roast', 'dry'].includes(prefs.commentary)) prefs.commentary = base.prefs.commentary;
+  if (!['on', 'off'].includes(prefs.motion)) prefs.motion = base.prefs.motion;
+  if (!['high', 'low'].includes(prefs.quality)) prefs.quality = base.prefs.quality;
+  if (!['board', 'keypad'].includes(prefs.input)) prefs.input = base.prefs.input;
   const config = { ...base.config };
   if (MODES.includes(src.config?.mode)) config.mode = src.config.mode;
   if (['single', 'legs', 'tournament'].includes(src.config?.format)) config.format = src.config.format;
