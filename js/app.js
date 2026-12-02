@@ -17,7 +17,7 @@ import { initClips, hasClip, hasOwnClip, clipUrl, clipCut, saveClip, removeClip,
 import { hostRoom, joinRoom, qrSvg, remoteUrl, remoteCodeFromHash } from './remote.js';
 import { playerCard, stinger, legStats, legNumbers } from './broadcast.js';
 import { ceremony } from './ceremony.js';
-import { CAL_POINTS, DartDetector, calibrate as calibrateCam, openCamera, watchVideo, drawRings, applyH, listLenses, zoomRange, setZoom } from './camscore.js';
+import { CAL_POINTS, DartDetector, calibrate as calibrateCam, openCamera, watchVideo, drawRings, applyH, listLenses, zoomRange, setZoom, holdCamera, refineTaps } from './camscore.js';
 import { PERSONALITIES, line as commentLine, turnMoment, checkoutMoment, startMoment, endMoment } from './commentary.js';
 
 const data = load();
@@ -2151,6 +2151,7 @@ function cameraScorer({ send, state: hostState }) {
   let zoom = 1; // that zoom, or the on-screen zoom when there is none
   let aim = null; // { at: [x, y], drag: index | null } while a finger is down
   let note = '';
+  let snaps = []; // what the camera saw for the last few darts, for the debug picture
 
   const el = () => $('#cam');
   const video = () => $('#cam video');
@@ -2183,10 +2184,10 @@ function cameraScorer({ send, state: hostState }) {
       if (!taps.length && !note) step.innerHTML += `<span class="cam-tip">${t('camTip')}</span>`;
     } else if (mode === 'confirm') {
       step.innerHTML = `${pre}${t('camConfirm')} <span class="muted">${t('camDragHint')}</span>`;
-      acts.innerHTML = `<button class="btn ghost sm" data-cam="redo">${t('camRedo')}</button><button class="btn primary sm" data-cam="go">${t('camLooksRight')}</button>`;
+      acts.innerHTML = `<button class="btn ghost sm" data-cam="redo">${t('camRedo')}</button><button class="btn ghost sm" data-cam="snap">${t('camSnapAgain')}</button><button class="btn primary sm" data-cam="go">${t('camLooksRight')}</button>`;
     } else if (mode === 'watch' || mode === 'paused') {
       step.innerHTML = msg ?? (mode === 'paused' ? t('camPaused') : t('camWatching'));
-      acts.innerHTML = `<button class="btn ghost sm" data-cam="miss">${t('camMiss')}</button><button class="btn ghost sm" data-cam="pause">${mode === 'paused' ? t('camResume') : t('camPause')}</button><button class="btn ghost sm" data-cam="redo">${t('camRecal')}</button>`;
+      acts.innerHTML = `<button class="btn ghost sm" data-cam="miss">${t('camMiss')}</button><button class="btn ghost sm" data-cam="pause">${mode === 'paused' ? t('camResume') : t('camPause')}</button><button class="btn ghost sm" data-cam="redo">${t('camRecal')}</button><button class="btn ghost sm" data-cam="debug">${icon('camera')} ${t('camDebug')}</button>`;
     } else if (mode === 'error') {
       step.innerHTML = msg ?? t('camNoCamera');
       acts.innerHTML = `<button class="btn primary sm" data-cam="retry">${t('camRetry')}</button>`;
@@ -2389,11 +2390,31 @@ function cameraScorer({ send, state: hostState }) {
     note = '';
     if (a.drag == null) taps.push(a.at);
     if (taps.length === 4) {
+      if (a.drag == null) snap(); // the fourth tap: line the rings up on the board's own edges
       cal = calibrateCam(taps);
       mode = cal ? 'confirm' : 'calibrate';
       if (!cal) taps = [];
     }
     render();
+  };
+
+  /** Move the taps onto the board's edges (a finger is a few pixels out; that would be millimetres on every dart). */
+  const snap = () => {
+    const v = video();
+    if (!v?.videoWidth || taps.length !== 4) return;
+    try {
+      const c = document.createElement('canvas');
+      c.width = v.videoWidth;
+      c.height = v.videoHeight;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      g.drawImage(v, 0, 0);
+      const before = taps.map((p) => [...p]);
+      taps = refineTaps(g.getImageData(0, 0, c.width, c.height), taps);
+      const moved = Math.max(...taps.map((p, i) => Math.hypot(p[0] - before[i][0], p[1] - before[i][1])));
+      note = moved > 0.5 ? t('camSnapped') : '';
+    } catch (e) {
+      console.warn('line up', e);
+    }
   };
 
   const saveCal = () => {
@@ -2426,6 +2447,8 @@ function cameraScorer({ send, state: hostState }) {
         }
         lastHit = info.image;
         log.push({ label: dart.label });
+        const last = snaps.at(-1);
+        if (last && !last.label) Object.assign(last, { label: dart.label, board: info.board });
         window.dispatchEvent(new CustomEvent('bullseye:camdart', { detail: { label: dart.label, info } }));
         send({ type: 'dart', value: dart.value, mult: dart.mult, x: dart.x, y: dart.y });
         badge(dart.label);
@@ -2444,8 +2467,144 @@ function cameraScorer({ send, state: hostState }) {
         else if (mode === 'watch' && s === 'watching') render();
       },
     });
+    detector.debug = (d) => {
+      snaps.push(d);
+      if (snaps.length > 8) snaps.shift();
+    };
     stopWatch = watchVideo(video(), detector);
+    holdCamera(stream, true);
     render();
+  };
+
+  /** One dart as the camera saw it: before | after, with what changed, the ends, the point and the rings. */
+  const snapCanvas = (d, n) => {
+    const s = Math.min(1, 380 / d.w);
+    const pw = Math.round(d.w * s);
+    const ph = Math.round(d.h * s);
+    const c = document.createElement('canvas');
+    c.width = pw * 2 + 6;
+    c.height = ph + 58;
+    const g = c.getContext('2d');
+    g.fillStyle = '#0b0d12';
+    g.fillRect(0, 0, c.width, c.height);
+    const tmp = document.createElement('canvas');
+    tmp.width = d.w;
+    tmp.height = d.h;
+    const tg = tmp.getContext('2d');
+    tg.putImageData(new ImageData(new Uint8ClampedArray(d.before.data), d.w, d.h), 0, 0);
+    g.drawImage(tmp, 0, 0, pw, ph);
+    // after, with the changed pixels: magenta = all that changed, red = taken as the dart (no shadow)
+    const img = new ImageData(new Uint8ClampedArray(d.frame.data), d.w, d.h);
+    const body = new Set(d.body);
+    for (const p of d.pieces) {
+      const i = p * 4;
+      const red = body.has(p);
+      img.data[i] = (img.data[i] + 255) >> 1;
+      img.data[i + 1] = red ? img.data[i + 1] >> 2 : img.data[i + 1] >> 1;
+      img.data[i + 2] = red ? img.data[i + 2] >> 2 : (img.data[i + 2] + 255) >> 1;
+    }
+    tg.putImageData(img, 0, 0);
+    g.drawImage(tmp, pw + 6, 0, pw, ph);
+    for (const x0 of [0, pw + 6]) {
+      g.save();
+      g.beginPath();
+      g.rect(x0, 0, pw, ph);
+      g.clip();
+      g.translate(x0, 0);
+      g.scale(s / d.scale, s / d.scale);
+      g.translate(-d.offset[0], -d.offset[1]);
+      drawRings(g, cal, { color: 'rgba(79,209,197,.55)', width: d.scale / s });
+      g.restore();
+    }
+    const P = ([x, y]) => [pw + 6 + x * s, y * s];
+    g.lineWidth = 2;
+    d.shape.ends.forEach((e) => {
+      const [x, y] = P(e.at);
+      g.strokeStyle = '#4fd1c5';
+      g.beginPath();
+      g.arc(x, y, 7, 0, Math.PI * 2);
+      g.stroke();
+    });
+    const [ex, ey] = P(d.shape.end);
+    g.strokeStyle = '#ff9f43';
+    g.beginPath();
+    g.arc(ex, ey, 11, 0, Math.PI * 2);
+    g.stroke();
+    const [tx, ty] = P(d.shape.tip);
+    g.strokeStyle = '#f5c46b';
+    g.beginPath();
+    g.moveTo(tx - 9, ty);
+    g.lineTo(tx + 9, ty);
+    g.moveTo(tx, ty - 9);
+    g.lineTo(tx, ty + 9);
+    g.stroke();
+    g.fillStyle = '#fff';
+    g.font = 'bold 15px system-ui, sans-serif';
+    g.fillText(`#${n}  read: ${d.label ?? '?'}   board ${d.board ? d.board.map((v) => v.toFixed(0)).join(', ') + ' mm' : ''}`, 6, ph + 20);
+    g.font = '12px system-ui, sans-serif';
+    g.fillStyle = '#9aa3b5';
+    const sh = d.shape;
+    g.fillText(`size ${sh.size}  long ${sh.elongation.toFixed(1)}  widths ${sh.ends.map((e) => e.width.toFixed(1)).join('/')}  quiver ${(sh.quiver ?? []).map((v) => v.toFixed(2)).join('/')}  lean ${d.lean.map((v) => v.toFixed(2)).join(',')} n${d.leanN}  k ${d.k.toFixed(2)}`, 6, ph + 40);
+    return c;
+  };
+
+  /** The debug picture: the camera's full view with the rings, then the last darts. Shared or saved. */
+  const saveDebug = async () => {
+    const v = video();
+    if (!v?.videoWidth) return;
+    const parts = [];
+    const full = document.createElement('canvas');
+    full.width = 772;
+    full.height = Math.round((772 * v.videoHeight) / v.videoWidth) + 46;
+    const fg = full.getContext('2d');
+    fg.fillStyle = '#0b0d12';
+    fg.fillRect(0, 0, full.width, full.height);
+    const fh = full.height - 46;
+    fg.drawImage(v, 0, 0, 772, fh);
+    if (cal) {
+      fg.save();
+      fg.scale(772 / v.videoWidth, fh / v.videoHeight);
+      drawRings(fg, cal, { color: 'rgba(79,209,197,.9)', width: v.videoWidth / 500 });
+      fg.restore();
+    }
+    fg.fillStyle = '#ff4fa0';
+    taps.forEach(([x, y]) => {
+      fg.beginPath();
+      fg.arc((x * 772) / v.videoWidth, (y * fh) / v.videoHeight, 4, 0, Math.PI * 2);
+      fg.fill();
+    });
+    const lens = lenses.find((l) => l.id === lensId);
+    fg.fillStyle = '#fff';
+    fg.font = '13px system-ui, sans-serif';
+    fg.fillText(`camera ${v.videoWidth}x${v.videoHeight}  lens ${lens?.label ?? '?'} (${lenses.length} back)  zoom ${zoom.toFixed(1)} ${hwZoom ? 'camera' : 'screen'}  ${navigator.userAgent.slice(0, 70)}`, 6, fh + 18);
+    fg.fillText(`taps ${taps.map((p) => p.map(Math.round).join(',')).join('  ')}   log ${log.slice(-10).map((l) => l.label).join(' ')}`, 6, fh + 36);
+    parts.push(full);
+    snaps.forEach((d, i) => parts.push(snapCanvas(d, i + 1)));
+    const sheet = document.createElement('canvas');
+    sheet.width = Math.max(...parts.map((p) => p.width));
+    sheet.height = parts.reduce((a, p) => a + p.height + 4, 0);
+    const sg = sheet.getContext('2d');
+    sg.fillStyle = '#000';
+    sg.fillRect(0, 0, sheet.width, sheet.height);
+    let y = 0;
+    for (const p of parts) {
+      sg.drawImage(p, 0, y);
+      y += p.height + 4;
+    }
+    const blob = await new Promise((ok) => sheet.toBlob(ok, 'image/jpeg', 0.88));
+    if (!blob) return;
+    const file = new File([blob], 'bullseye-camera.jpg', { type: 'image/jpeg' });
+    try {
+      if (navigator.canShare?.({ files: [file] })) return await navigator.share({ files: [file], title: 'BULLSEYE camera' });
+    } catch (e) {
+      if (e?.name === 'AbortError') return;
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'bullseye-camera.jpg';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => (URL.revokeObjectURL(a.href), a.remove()), 4000);
   };
 
   const badge = (label) => {
@@ -2537,6 +2696,7 @@ function cameraScorer({ send, state: hostState }) {
     else if (a === 'redo') {
       stopWatch?.();
       stopWatch = null;
+      holdCamera(stream, false);
       taps = [];
       cal = null;
       lastHit = null;
@@ -2555,6 +2715,12 @@ function cameraScorer({ send, state: hostState }) {
     } else if (a === 'retry') {
       stop();
       start();
+      return;
+    } else if (a === 'snap') {
+      snap();
+      cal = calibrateCam(taps) ?? cal;
+    } else if (a === 'debug') {
+      saveDebug().catch((e) => console.warn('debug picture', e));
       return;
     }
     render();

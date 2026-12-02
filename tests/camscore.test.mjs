@@ -108,9 +108,9 @@ test('the detector reports each new dart and a clear-out', () => {
   const hand = scene();
   for (let i = 0; i < hand.data.length; i += 4 * 7) hand.data[i] = 255; // something moving
   feed(hand, 2);
-  feed(scene([[240, 240 - 103]]), 6); // treble 20
+  feed(scene([[240, 240 - 103]]), 9); // treble 20 (a dart is reported once it has stayed a moment)
   feed(hand, 2);
-  feed(scene([[240, 240 - 103], [240 + 166, 240]]), 6); // double 6
+  feed(scene([[240, 240 - 103], [240 + 166, 240]]), 9); // double 6
   feed(hand, 2);
   feed(empty, 6);
   assert.deepEqual(got, ['T20', 'D6', 'CLEAR']);
