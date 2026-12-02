@@ -1,0 +1,18 @@
+# BULLSEYE live commentary — a tiny private server that writes and voices one line per turn.
+# Secrets (set with `npx wrangler secret put NAME`, never written in this file):
+#   ANTHROPIC_API_KEY   Claude API key (console.anthropic.com)
+#   ELEVENLABS_API_KEY  ElevenLabs API key (elevenlabs.io)
+#   ACCESS_TOKEN        any long random phrase; the game sends it so only your group can use the server
+name = "bullseye-live"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+# The site allowed to call this server.
+ALLOWED_ORIGIN = "https://gabbyh28.github.io"
+# The ElevenLabs voice and model. Pick a voice in the ElevenLabs Voice Library and paste its id.
+ELEVENLABS_VOICE_ID = ""
+ELEVENLABS_MODEL = "eleven_v3"
+# "female" or "male": how the commentator speaks about themselves in Hebrew.
+VOICE_GENDER = "female"
