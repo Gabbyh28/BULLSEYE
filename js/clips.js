@@ -16,6 +16,8 @@ let aesKey = null; // unlocked key for the encrypted clips
 let anon = []; // shared clips of a faceless thrower, for players without their own: [{ file, cut }]
 let lastAnon = -1;
 let anonWarm = false;
+let names = {}; // name key -> { a, b }: encrypted recordings of the announcer saying the name
+const nameAudio = new Map();
 const KEY_STORE = 'bullseye:clipkey';
 const subtle = () => globalThis.crypto?.subtle;
 const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -30,7 +32,12 @@ async function open_(bytes) {
 async function readIndex() {
   const idx = JSON.parse(new TextDecoder().decode(await open_(fromB64(sealed.index))));
   shipped = {};
-  for (const [n, v] of Object.entries(idx)) if (v && /^c\d+\.bin$/.test(v.file)) shipped[key(n)] = { file: `players/${v.file}`, type: v.type === 'video/webm' ? 'video/webm' : 'video/mp4', enc: true, cut: Number.isFinite(v.cut) && v.cut > 0 ? v.cut : null };
+  names = {};
+  for (const [n, v] of Object.entries(idx)) {
+    if (v && /^c\d+\.bin$/.test(v.file)) shipped[key(n)] = { file: `players/${v.file}`, type: v.type === 'video/webm' ? 'video/webm' : 'video/mp4', enc: true, cut: Number.isFinite(v.cut) && v.cut > 0 ? v.cut : null };
+    // the announcer saying the name: a = called out, b = in passing
+    if (v?.say) for (const kind of ['a', 'b']) if (/^n\d+\.bin$/.test(v.say[kind] ?? '')) (names[key(n)] ??= {})[kind] = `players/${v.say[kind]}`;
+  }
 }
 
 function open() {
@@ -130,11 +137,31 @@ export function lockClips() {
     /* ignore */
   }
   aesKey = null;
+  names = {};
+  nameAudio.clear();
   if (sealed) shipped = null;
   for (const [k, u] of urls) if (!known.has(k)) {
     if (u.startsWith('blob:')) URL.revokeObjectURL(u);
     urls.delete(k);
   }
+}
+
+/** Is there a recording of the announcer saying this name (and is it unlocked)? */
+export const hasNameVoice = (name) => !!aesKey && !!names[key(name)];
+
+/** The announcer saying this player's name (decrypted audio bytes), or null when not recorded or locked. */
+export function nameVoice(name, kind = 'a') {
+  const file = names[key(name)]?.[kind] ?? names[key(name)]?.a;
+  if (!file || !aesKey) return Promise.resolve(null);
+  if (!nameAudio.has(file))
+    nameAudio.set(
+      file,
+      fetch(file)
+        .then((r) => (r.ok ? r.arrayBuffer() : null))
+        .then((b) => (b ? open_(new Uint8Array(b)) : null))
+        .catch(() => null),
+    );
+  return nameAudio.get(file);
 }
 
 /** Does this player have a clip (on this device or shipped with the site)? */

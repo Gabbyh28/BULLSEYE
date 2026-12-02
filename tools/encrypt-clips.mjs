@@ -49,6 +49,7 @@ async function main() {
   // Re-use the existing salt when the password is unchanged, so the key stays the same and
   // devices that already unlocked the videos stay unlocked.
   let salt = crypto.getRandomValues(new Uint8Array(16));
+  let oldIndex = {};
   const old = join(outDir, 'clips.json');
   if (existsSync(old)) {
     const m = JSON.parse(readFileSync(old, 'utf8'));
@@ -56,7 +57,7 @@ async function main() {
     const oldKey = await deriveKey(password, oldSalt, m.kdf.iterations);
     const sealed = new Uint8Array(Buffer.from(m.index, 'base64'));
     try {
-      await crypto.subtle.decrypt({ name: 'AES-GCM', iv: sealed.slice(0, 12) }, oldKey, sealed.slice(12));
+      oldIndex = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: sealed.slice(0, 12) }, oldKey, sealed.slice(12))));
       salt = oldSalt;
       console.log('same password: keeping the key, unlocked devices stay unlocked');
     } catch {
@@ -76,7 +77,8 @@ async function main() {
     const cut = cutRaw ? Number(cutRaw) : null;
     const out = `c${++n}.bin`;
     writeFileSync(join(outDir, out), await seal(key, readFileSync(file)));
-    index[name] = { file: out, type: file.endsWith('.webm') ? 'video/webm' : 'video/mp4', ...(cut > 0 ? { cut } : {}) };
+    // keep the announcer's recording of the name (tools/encrypt-names.mjs)
+    index[name] = { file: out, type: file.endsWith('.webm') ? 'video/webm' : 'video/mp4', ...(cut > 0 ? { cut } : {}), ...(oldIndex[name]?.say ? { say: oldIndex[name].say } : {}) };
     console.log(`${name} -> ${out}${cut > 0 ? ` (cut at ${cut}s)` : ''}`);
   }
   const manifest = {

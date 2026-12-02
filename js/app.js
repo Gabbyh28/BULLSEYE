@@ -7,7 +7,9 @@ import { Board, BOARD_SKINS } from './board.js';
 import { sfx, say, confetti, callout, configureFx, haptic, unlockSpeech, voiceStatus, voiceChoices, loadClip, winnerBanner, pyro } from './fx.js';
 import { load, save, flush, recordLeg, recordMatch, resetStats, exportBackup, readBackup, restoreBackup, photoKey, rivalry, cleanTheme, doublesReport, grantBadges } from './storage.js';
 import { t, setLang, getLang } from './i18n.js';
-import { call180, callTurnScore, callBust, callGameShot, callUpNext, callIntro, callVersus, callGameOn, callRivalry } from './caller.js';
+import { call180, callTurnScore, callBust, callGameShot, callUpNext, callIntro, callVersus, callGameOn, callRivalry, callChampion, callCheck } from './caller.js';
+import { initVoice, configureVoice, unlockVoice, warmVoice, voiceReady, speak, commentTake } from './voice.js';
+import { hasNameVoice } from './clips.js';
 import { playWalkOn } from './walkon.js';
 import { FLIGHTS, BARRELS, drawFlight, drawDartPreview } from './dartstyle.js';
 import { PRESETS, WALLS, installTheme, expandTheme } from './themes.js';
@@ -101,6 +103,8 @@ function boot() {
   document.addEventListener('pointerdown', unlockSpeech, { capture: true, passive: true });
   document.addEventListener('pointerdown', () => prefs.sound && loadClip('ole'), { capture: true, passive: true, once: true });
   document.addEventListener('keydown', unlockSpeech, { capture: true });
+  document.addEventListener('pointerdown', unlockVoice, { capture: true, passive: true, once: true });
+  initVoice().then(warmVoice);
   window.addEventListener('beforeunload', flush);
   document.addEventListener('visibilitychange', () => document.hidden && flush());
 }
@@ -121,6 +125,8 @@ function applyPrefs() {
   root.dataset.motion = prefs.motion;
   root.dataset.quality = prefs.quality;
   configureFx({ sound: prefs.sound, voice: prefs.voice, lang: prefs.lang, voiceName: prefs.voiceName?.[prefs.lang] ?? '' });
+  configureVoice({ voice: prefs.voice, lang: prefs.lang });
+  warmVoice();
   const meta = $('meta[name="theme-color"]');
   if (meta) meta.content = getComputedStyle(root).getPropertyValue('--bg').trim() || '#070a12';
   [state.board, state.demo, state.statsBoard].forEach((b) => {
@@ -1294,7 +1300,7 @@ function announceTurn() {
   if (!L || L.winners || L.turn.length) return;
   const p = activePlayer(L);
   const require = isX01(L.mode) && p.score <= 170 && checkout(p.score, 3, L.doubleOut) ? p.score : 0;
-  callUpNext({ require, lang: getLang() });
+  callUpNext({ require, lang: getLang(), name: p.name });
   const m = match();
   if (broadcastOn()) {
     const key = `${m.started}:${m.legNo}`;
@@ -1419,7 +1425,6 @@ function showCeremony(next, outcome) {
   const co = Math.max(0, ...turns.filter((x) => x.checkout).map((x) => x.startScore));
   if (x01 && co) stats.push([t('bcCheckout'), co]);
   stats.push([t('darts'), darts]);
-  const he = getLang() === 'he';
   return ceremony(
     {
       kicker: outcome.type === 'tournament' ? t('cerTournament') : t('cerChampion'),
@@ -1434,7 +1439,7 @@ function showCeremony(next, outcome) {
         confetti(300);
         pyro(4200);
       },
-      caller: () => say(he ? `גבירותיי ורבותיי, הגביע הולך ${/^[A-Za-z0-9]/.test(name) ? 'ל-' : 'ל'}${name}!` : `Ladies and gentlemen, your champion, ${name}!`, { interrupt: true, rate: 0.95 }),
+      caller: () => callChampion(name, getLang()),
     },
     { continueLabel: t('bcContinue') },
   );
@@ -1450,6 +1455,17 @@ function commentate(moment, { force = false } = {}) {
   const turnNo = (match()?.legNo ?? 0) * 1000 + (leg()?.turns.length ?? 0);
   if (commentary.match !== match()?.started) Object.assign(commentary, { match: match()?.started, lastTurn: -9 }); // a new match starts the count again
   if (!force && !moment.big && (turnNo - commentary.lastTurn < 2 || Math.random() > 0.45)) return;
+  // Hebrew: the recorded commentator, with the player's name in front where the line calls for it
+  if (getLang() === 'he' && voiceReady()) {
+    const c = commentTake(prefs.commentary, moment.situation);
+    if (c) {
+      const name = c.afterName ? moment.vars?.name : null;
+      commentary.lastTurn = turnNo;
+      showCaption(name ? `${name}, ${c.text}` : c.text);
+      speak([...(name && hasNameVoice(name) ? [{ name, kind: 'b' }] : []), c.key]);
+      return;
+    }
+  }
   const text = commentLine(moment.situation, moment.vars, { lang: getLang(), personality: prefs.commentary });
   if (!text) return;
   commentary.lastTurn = turnNo;
@@ -3357,15 +3373,20 @@ function openSettings() {
       save();
       applyPrefs();
       $('#voice-status').innerHTML = voiceLine();
-      say(prefs.lang === 'he' ? 'סגירה, והמשחק!' : 'Game shot, and the match!', { interrupt: true, force: true });
+      if (prefs.lang === 'he' && voiceReady()) callCheck('he');
+      else say(prefs.lang === 'he' ? 'סגירה, והמשחק!' : 'Game shot, and the match!', { interrupt: true, force: true });
       return;
     }
     if (e.target.dataset.prefSelect) {
       prefs[e.target.dataset.prefSelect] = e.target.value;
       save();
       if (e.target.value !== 'off') {
-        const sample = commentLine('start', {}, { lang: getLang(), personality: e.target.value });
-        if (sample) say(sample, { interrupt: true, force: true });
+        const rec = getLang() === 'he' && voiceReady() && commentTake(e.target.value, 'start');
+        if (rec) speak([rec.key], { interrupt: true });
+        else {
+          const sample = commentLine('start', {}, { lang: getLang(), personality: e.target.value });
+          if (sample) say(sample, { interrupt: true, force: true });
+        }
       }
       return;
     }
@@ -3384,7 +3405,7 @@ function openSettings() {
   const prev = root.onclick;
   root.onclick = (e) => {
     if (e.target.closest('[data-test-voice]')) {
-      say(prefs.lang === 'he' ? `בדיקת קריין. התור של ${data.roster[0]?.name ?? 'גבי'}, נשארו 40` : `Caller check. ${data.roster[0]?.name ?? 'Player one'}, you require 40`, { interrupt: true, force: true });
+      callCheck(prefs.lang, data.roster[0]?.name);
       setTimeout(() => {
         const st = $('#voice-status');
         if (st) st.innerHTML = voiceLine();
