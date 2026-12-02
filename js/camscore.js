@@ -259,7 +259,9 @@ function isShadow(F, Rf, i) {
 
 /* ───────────── the detector ───────────── */
 
-const WORK_W = 480; // frames are analysed at this width
+const WORK_W = 480; // frames are analysed at this width before calibration (whole picture)
+const WORK_BOARD = 640; // once calibrated, only the board is analysed, up to this many pixels across
+const TUNED_R = 125; // the board radius in work pixels the thresholds below were tuned at
 
 /**
  * Watches frames (ImageData-like {data, width, height} at the work size) and reports darts.
@@ -272,6 +274,8 @@ export class DartDetector {
   constructor({ cal, scale = 1, onDart, onClear, onState } = {}) {
     this.cal = cal; // calibration in camera-pixel units
     this.scale = scale; // camera pixels per work pixel
+    this.offset = [0, 0]; // where the analysed part of the picture starts, in camera pixels
+    this.k = 1; // how many work pixels stand for one at the tuned size (set with the board mask)
     this.onDart = onDart;
     this.onClear = onClear;
     this.onState = onState;
@@ -286,6 +290,8 @@ export class DartDetector {
     // from one camera, every dart in the board leans the same way (point → flights)
     this.lean = [0, 0];
     this.leanN = 0;
+    this.seen = []; // the darts in the board: their pixels and how the board looked there before each one
+    this.warm = 0; // steady frames so far, before the first picture of the board is taken
   }
 
   /** Pick the point of a dart: by its thin end, or by the lean of the darts before it when that is clearer. */
@@ -297,15 +303,47 @@ export class DartDetector {
     const q = [this.quiver(a.at), this.quiver(b.at)];
     shape.quiver = q;
     const quiverSays = Math.max(...q) > 0.6 && Math.max(...q) > Math.min(...q) * 2 ? (q[0] > q[1] ? b.at : a.at) : null;
-    if (this.leanN >= 1) {
+    // the point is always in the board; an end cut off by the edge of the board (flights sticking
+    // out past it) looks thin but is the back of the dart
+    const cut = [this.atEdge(a.at), this.atEdge(b.at)];
+    const edgeSays = cut[0] !== cut[1] ? (cut[0] ? b.at : a.at) : null;
+    if (this.leanN >= 2 || (this.leanN >= 1 && !edgeSays)) {
       const L = Math.hypot(...this.lean) || 1;
       const cos = (dir[0] * this.lean[0] + dir[1] * this.lean[1]) / (len * L);
       // once two clear darts agree on the lean it decides; after just one, very clear widths can overrule it
-      const trust = this.leanN >= 2 ? Math.abs(cos) > 0.6 : Math.abs(cos) > 0.45 && shape.widthRatio < 2.6;
-      if (trust) return cos > 0 ? a.at : b.at;
+      // (flights seen edge-on can look thinner than the point, so a dart lined up almost exactly with the lean follows it)
+      const trust = this.leanN >= 2 ? Math.abs(cos) > 0.6 : Math.abs(cos) > 0.9 || (Math.abs(cos) > 0.45 && shape.widthRatio < 2.6);
+      if (trust) {
+        const byLean = cos > 0 ? a.at : b.at;
+        // a wrong first dart can teach the wrong lean: two very clear darts in a row against it turn it round
+        if (shape.widthRatio > 3 && Math.abs(cos) > 0.6) {
+          if (byLean !== shape.tip) this.contra = (this.contra ?? 0) + 1;
+          else this.contra = 0;
+          if (this.contra >= 2) {
+            this.lean = [-this.lean[0], -this.lean[1]];
+            this.leanN = 1;
+            this.contra = 0;
+            return shape.tip;
+          }
+        }
+        return byLean;
+      }
     }
+    if (edgeSays) return edgeSays;
     if (quiverSays) return quiverSays;
     return shape.tip;
+  }
+
+  /** Is this point at the edge of the analysed board area? */
+  atEdge([x, y]) {
+    const r = Math.max(2, Math.round(2.5 * this.k));
+    for (let dy = -r; dy <= r; dy++)
+      for (let dx = -r; dx <= r; dx++) {
+        const px = Math.round(x + dx);
+        const py = Math.round(y + dy);
+        if (px < 0 || py < 0 || px >= this.w || py >= this.h || !this.mask[py * this.w + px]) return true;
+      }
+    return false;
   }
 
   /** How much the picture moved around a point in the last few frames. */
@@ -313,8 +351,9 @@ export class DartDetector {
     if (!this.motionMap) return 0;
     let s = 0;
     let n = 0;
-    for (let dy = -4; dy <= 4; dy++)
-      for (let dx = -4; dx <= 4; dx++) {
+    const r = Math.max(2, Math.round(4 * this.k));
+    for (let dy = -r; dy <= r; dy++)
+      for (let dx = -r; dx <= r; dx++) {
         const px = Math.round(x + dx);
         const py = Math.round(y + dy);
         if (px < 0 || py < 0 || px >= this.w || py >= this.h) continue;
@@ -356,7 +395,7 @@ export class DartDetector {
     noise.sort((a, b) => a - b);
     const thr = Math.max(15, (noise[Math.floor(noise.length * 0.75)] ?? 0) * 1.6);
     const faint = (x, y) => {
-      for (let o = -1.5; o <= 1.5; o += 0.75) {
+      for (let o = -1.5 * this.k; o <= 1.5 * this.k + 1e-6; o += 0.75 * this.k) {
         const px = Math.round(x - dy * o);
         const py = Math.round(y + dx * o);
         if (px < 0 || py < 0 || px >= w || py >= h) continue;
@@ -372,12 +411,12 @@ export class DartDetector {
     };
     let last = 0;
     let gap = 0;
-    const reach = Math.max(6, shape.length * 1.1);
+    const reach = Math.max(6 * this.k, shape.length * 1.1);
     for (let t = 1; t <= reach; t += 0.5) {
       if (faint(end[0] + dx * t, end[1] + dy * t)) {
         last = t;
         gap = 0;
-      } else if ((gap += 0.5) > 3) break;
+      } else if ((gap += 0.5) > 3 * this.k) break;
     }
     return [end[0] + dx * last, end[1] + dy * last];
   }
@@ -387,10 +426,11 @@ export class DartDetector {
     const tail = shape.ends.find((e) => e.at !== tip)?.at ?? shape.tail;
     const v = [tail[0] - tip[0], tail[1] - tip[1]];
     const n = Math.hypot(...v);
-    if (!n || shape.elongation < 2.2) return;
+    if (!n) return;
     const u = [v[0] / n, v[1] / n];
     const L = Math.hypot(...this.lean);
     const agrees = L > 0 && (u[0] * this.lean[0] + u[1] * this.lean[1]) / L > 0.5;
+    if (shape.elongation < (agrees ? 1.8 : 2.2)) return;
     if (this.leanN && !agrees && shape.widthRatio < 2.6) return;
     const quiverAgrees = shape.quiver && Math.max(...shape.quiver) > 0.6;
     if (!this.leanN && shape.widthRatio < 1.3 && !quiverAgrees && shape.elongation < 4) return;
@@ -410,13 +450,19 @@ export class DartDetector {
     let count = 0;
     for (let y = 0; y < h; y++)
       for (let x = 0; x < w; x++) {
-        const [bx, by] = applyH(this.cal.toBoard, x * this.scale, y * this.scale);
+        const [bx, by] = applyH(this.cal.toBoard, ...this.toCam(x, y));
         if (Math.hypot(bx, by) <= REAL.edge - 10) {
           this.mask[y * w + x] = 1;
           count++;
         }
       }
     this.maskCount = count;
+    this.k = Math.max(0.5, Math.sqrt(count / Math.PI) / TUNED_R);
+  }
+
+  /** A work pixel in camera pixels. */
+  toCam(x, y) {
+    return [this.offset[0] + x * this.scale, this.offset[1] + y * this.scale];
   }
 
   setState(s) {
@@ -463,10 +509,19 @@ export class DartDetector {
   /** Feed one frame. */
   push(frame) {
     if (!this.mask || this.w !== frame.width || this.h !== frame.height) this.buildMask(frame.width, frame.height);
+    if (this.ref && (this.ref.width !== frame.width || this.ref.height !== frame.height)) {
+      this.ref = null; // the picture changed size: start again
+      this.prev = null;
+      this.seen = [];
+    }
     if (!this.ref) {
+      // the first picture of the board is taken only once it holds still (no hand passing in front)
+      const steady = this.prev && this.prev.width === frame.width && this.prev.height === frame.height && this.diff(frame, this.prev, 28).n < this.maskCount * 0.002;
+      this.warm = steady ? this.warm + 1 : 0;
+      this.prev = this.copy(frame);
+      if (this.warm < 4) return;
       this.ref = this.copy(frame);
       this.empty = this.copy(frame);
-      this.prev = this.copy(frame);
       return;
     }
     const m = this.diff(frame, this.prev, 14);
@@ -499,6 +554,7 @@ export class DartDetector {
       const vsRefNow = this.diff(frame, this.ref, 34).n / this.maskCount;
       if (vsEmpty < 0.004 && vsRefNow > 0.003 && vsEmpty < vsRefNow * 0.35) {
         this.darts = 0;
+        this.seen = [];
         this.ref = this.copy(frame);
         this.changed = false;
         this.blockedFor = 0;
@@ -516,6 +572,7 @@ export class DartDetector {
       const vsEmpty = this.diff(frame, this.empty, 34).n / this.maskCount;
       if (this.darts && vsEmpty < 0.02) {
         this.darts = 0;
+        this.seen = [];
         this.ref = this.copy(frame);
         this.changed = false;
         this.setState('watching');
@@ -537,8 +594,10 @@ export class DartDetector {
     this.blockedFor = 0;
     this.changed = false;
     this.setState('watching');
-    const comps = components(vsRef, this.w, this.h, 12);
-    const minDart = Math.max(14, this.maskCount * 0.00035);
+    if (this.pulled(frame)) return;
+    const k2 = this.k * this.k;
+    const comps = components(vsRef, this.w, this.h, Math.round(12 * k2));
+    const minDart = Math.max(14 * k2, this.maskCount * 0.00035);
     const blob = comps[0];
     if (!blob || blob.length < minDart) {
       this.blend(frame);
@@ -557,11 +616,48 @@ export class DartDetector {
     this.learnLean(end, shape);
     const tip = this.followNeedle(end, shape, frame);
     if (this.debug) this.debug({ frame: this.copy(frame), pieces, body, shape: { ...shape, tip, end } });
-    const [ix, iy] = [tip[0] * this.scale, tip[1] * this.scale];
+    const [ix, iy] = this.toCam(tip[0], tip[1]);
     const [bx, by] = applyH(this.cal.toBoard, ix, iy);
+    // remember how the board looked under this dart, to know when it is pulled out again
+    const R0 = this.ref.data;
+    const under = new Uint8ClampedArray(pieces.length * 3);
+    pieces.forEach((p, j) => {
+      under[j * 3] = R0[p * 4];
+      under[j * 3 + 1] = R0[p * 4 + 1];
+      under[j * 3 + 2] = R0[p * 4 + 2];
+    });
+    this.seen.push({ pix: pieces, under });
     this.ref = this.copy(frame);
     this.darts++;
     this.onDart?.(dartAt(bx, by), { image: [ix, iy], board: [bx, by], shape });
+  }
+
+  /**
+   * Darts pulled out one at a time (or all at once): where a dart was, the board looks the way
+   * it did before that dart landed. When the last one is out, the turn is cleared.
+   */
+  pulled(frame) {
+    if (!this.seen.length) return false;
+    const F = frame.data;
+    const back = this.seen.filter(({ pix, under }) => {
+      let same = 0;
+      pix.forEach((p, j) => {
+        const i = p * 4;
+        if (Math.max(Math.abs(F[i] - under[j * 3]), Math.abs(F[i + 1] - under[j * 3 + 1]), Math.abs(F[i + 2] - under[j * 3 + 2])) < 30) same++;
+      });
+      return same / pix.length > 0.7;
+    });
+    if (!back.length) return false;
+    // several out at once is the player clearing the board (also of anything misread before)
+    this.seen = back.length >= 2 ? [] : this.seen.filter((d) => !back.includes(d));
+    this.ref = this.copy(frame);
+    this.darts = Math.max(0, this.darts - back.length);
+    if (!this.seen.length) {
+      this.darts = 0;
+      this.empty = this.copy(frame);
+      this.onClear?.();
+    }
+    return true;
   }
 
   /** Pixels that are the dart itself: a shadow only darkens the board, evenly in all three colours. */
@@ -586,7 +682,7 @@ export class DartDetector {
       if (y < y0) y0 = y;
       if (y > y1) y1 = y;
     }
-    const pad = Math.max(6, Math.max(x1 - x0, y1 - y0) * 0.6);
+    const pad = Math.max(6 * this.k, Math.max(x1 - x0, y1 - y0) * 0.6);
     const out = [...main];
     for (const c of comps.slice(1)) {
       const p = c[0];
@@ -611,18 +707,26 @@ export class DartDetector {
       if (empty) this.empty = this.copy(this.prev);
     }
     this.darts = empty ? 0 : this.darts;
+    if (empty) this.seen = [];
     this.changed = false;
   }
 }
 
 /* ───────────── the camera ───────────── */
 
-/** Open the back camera. */
-export async function openCamera(video) {
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: false,
-    video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
-  });
+/**
+ * Open a back camera: the one asked for (a lens picked by the player), else the default back
+ * camera. Asks for full HD so a camera standing well back still sees the board in detail.
+ */
+export async function openCamera(video, { deviceId = null } = {}) {
+  const want = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: deviceId ? { ...want, deviceId: { exact: deviceId } } : { ...want, facingMode: { ideal: 'environment' } } });
+  } catch (e) {
+    if (!deviceId || e?.name === 'NotAllowedError') throw e;
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...want, facingMode: { ideal: 'environment' } } }); // that lens is gone
+  }
   video.srcObject = stream;
   video.muted = true;
   video.playsInline = true;
@@ -630,9 +734,77 @@ export async function openCamera(video) {
   return stream;
 }
 
+/** What kind of lens a camera is, from its name: 'tele' | 'ultra' | 'wide' | 'front'. */
+export function lensKind(label = '') {
+  const l = label.toLowerCase();
+  if (/front|user|facing front|selfie|face ?time/.test(l)) return 'front';
+  if (/tele/.test(l)) return 'tele';
+  if (/ultra/.test(l)) return 'ultra';
+  return 'wide';
+}
+
+/** The back cameras (lenses) this phone offers, once camera access is allowed: [{ id, label, kind }]. */
+export async function listLenses() {
+  try {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    return all
+      .filter((d) => d.kind === 'videoinput' && d.deviceId)
+      .map((d, i) => ({ id: d.deviceId, label: d.label || `Camera ${i + 1}`, kind: lensKind(d.label) }))
+      .filter((d) => d.kind !== 'front');
+  } catch {
+    return [];
+  }
+}
+
+/** The camera's own optical/digital zoom, if the browser lets a page set it: { min, max, step, value } or null. */
+export function zoomRange(stream) {
+  const track = stream?.getVideoTracks?.()[0];
+  const caps = track?.getCapabilities?.();
+  if (!caps?.zoom || !(caps.zoom.max > caps.zoom.min)) return null;
+  return { min: caps.zoom.min, max: caps.zoom.max, step: caps.zoom.step || 0.1, value: track.getSettings?.().zoom ?? caps.zoom.min };
+}
+
+export async function setZoom(stream, value) {
+  const track = stream?.getVideoTracks?.()[0];
+  if (!track) return;
+  await track.applyConstraints({ advanced: [{ zoom: value }] });
+}
+
+/** The part of the camera picture the board is in (with a margin), in camera pixels. */
+export function boardRegion(cal, vw, vh) {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (let i = 0; i < 72; i++) {
+    const a = (i / 72) * Math.PI * 2;
+    const [x, y] = applyH(cal.toImage, Math.cos(a) * (REAL.edge + 25), Math.sin(a) * (REAL.edge + 25));
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x);
+    y1 = Math.max(y1, y);
+  }
+  if (!Number.isFinite(x0)) return { x: 0, y: 0, w: vw, h: vh };
+  const x = Math.max(0, Math.floor(x0));
+  const y = Math.max(0, Math.floor(y0));
+  return { x, y, w: Math.max(8, Math.min(vw, Math.ceil(x1)) - x), h: Math.max(8, Math.min(vh, Math.ceil(y1)) - y) };
+}
+
+/**
+ * Where to read frames from and at what size. Calibrated: only the board, at the camera's
+ * full detail (up to WORK_BOARD pixels across), so a far camera or a small board still
+ * gets enough pixels per millimetre. Not calibrated: the whole picture, small.
+ */
+export function workArea(cal, vw, vh) {
+  const r = cal ? boardRegion(cal, vw, vh) : { x: 0, y: 0, w: vw, h: vh };
+  const s = Math.max(1, Math.max(r.w, r.h) / (cal ? WORK_BOARD : WORK_W));
+  return { ...r, ww: Math.max(8, Math.round(r.w / s)), wh: Math.max(8, Math.round(r.h / s)) };
+}
+
 /**
  * Run a detector on a playing video: grabs frames at about 10 a second,
- * downscaled to the work size. Returns a stop function.
+ * the board only, at the work size. Returns a stop function.
  */
 export function watchVideo(video, detector, { fps = 10 } = {}) {
   const c = document.createElement('canvas');
@@ -644,16 +816,18 @@ export function watchVideo(video, detector, { fps = 10 } = {}) {
     const vw = video.videoWidth;
     const vh = video.videoHeight;
     if (vw && vh && !video.paused) {
-      const w = Math.min(WORK_W, vw);
-      const h = Math.round((vh * w) / vw);
-      if (c.width !== w) {
-        c.width = w;
-        c.height = h;
-        detector.scale = vw / w;
+      const a = workArea(detector.cal, vw, vh);
+      const key = `${vw}x${vh}:${a.x},${a.y},${a.w},${a.h}`;
+      if (c.dataset.k !== key) {
+        c.dataset.k = key;
+        c.width = a.ww;
+        c.height = a.wh;
+        detector.scale = a.w / a.ww;
+        detector.offset = [a.x, a.y];
         detector.mask = null;
       }
-      x.drawImage(video, 0, 0, w, h);
-      detector.push(x.getImageData(0, 0, w, h));
+      x.drawImage(video, a.x, a.y, a.w, a.h, 0, 0, a.ww, a.wh);
+      detector.push(x.getImageData(0, 0, a.ww, a.wh));
     }
     timer = setTimeout(tick, 1000 / fps);
   };

@@ -2208,7 +2208,20 @@ html.in-game.tv .view-game { height: 100dvh; }
 .cam[hidden] { display: none; }
 .cam-view { position: relative; border-radius: 12px; overflow: hidden; background: #000; line-height: 0; }
 .cam-view video { width: 100%; height: auto; display: block; }
-.cam-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+.cam-zoomer { position: relative; transition: transform .25s ease; will-change: transform; }
+.cam-zoomer canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+.cam-loupe { position: absolute; z-index: 2; width: 132px; height: 132px; border-radius: 50%; border: 3px solid #f5c46b; box-shadow: 0 8px 24px rgba(0, 0, 0, .6); pointer-events: none; background: #000; }
+.cam-loupe[hidden] { display: none; }
+.cam-tools { display: flex; flex-wrap: wrap; gap: .5rem .9rem; align-items: center; }
+.cam-tool { display: grid; gap: .2rem; font-size: .8rem; color: var(--muted); }
+.cam-tool > span { display: inline-flex; gap: .35rem; align-items: center; }
+.cam-tool > span .ico { width: 14px; height: 14px; }
+.cam-tool b { color: var(--text); font-family: var(--display); }
+.cam-tool select { min-height: 36px; padding: .3rem .5rem; border-radius: 9px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text); font: inherit; font-size: .88rem; }
+.cam-tool.zoom { flex: 1; min-width: 150px; }
+.cam-tool input[type=range] { width: 100%; accent-color: var(--accent); }
+.cam-note { color: var(--accent); font-weight: 700; }
+.cam-tip { display: block; margin-top: .35rem; color: var(--muted); font-size: .82rem; }
 .cam-badge { position: absolute; top: 10px; inset-inline-end: 10px; padding: .25rem .7rem; border-radius: 10px; background: var(--accent); color: var(--on-accent, #111); font: 800 1.6rem/1.2 var(--display); line-height: 1.2; }
 .cam-badge.pop { animation: camPop .35s cubic-bezier(.2, .9, .3, 1.4); }
 @keyframes camPop { from { transform: scale(.6); opacity: 0; } }

@@ -17,7 +17,7 @@ import { initClips, hasClip, hasOwnClip, clipUrl, clipCut, saveClip, removeClip,
 import { hostRoom, joinRoom, qrSvg, remoteUrl, remoteCodeFromHash } from './remote.js';
 import { playerCard, stinger, legStats, legNumbers } from './broadcast.js';
 import { ceremony } from './ceremony.js';
-import { CAL_POINTS, DartDetector, calibrate as calibrateCam, openCamera, watchVideo, drawRings } from './camscore.js';
+import { CAL_POINTS, DartDetector, calibrate as calibrateCam, openCamera, watchVideo, drawRings, applyH, listLenses, zoomRange, setZoom } from './camscore.js';
 import { PERSONALITIES, line as commentLine, turnMoment, checkoutMoment, startMoment, endMoment } from './commentary.js';
 
 const data = load();
@@ -2111,10 +2111,29 @@ function renderRemote(code) {
 /* ───────────────────────── phone camera scoring ───────────────────────── */
 
 const CAM_KEY = 'bullseye:camcal';
+const LENS_KEY = 'bullseye:camlens';
+const store = {
+  get: (k) => {
+    try {
+      return JSON.parse(localStorage.getItem(k) || 'null');
+    } catch {
+      return null;
+    }
+  },
+  set: (k, v) => {
+    try {
+      localStorage.setItem(k, JSON.stringify(v));
+    } catch {
+      /* private mode */
+    }
+  },
+};
 
 /**
- * The phone as a camera: calibrate on four doubles, then every dart the camera sees is sent
- * to the big screen with where it landed. Pulling the darts out moves on to the next player.
+ * The phone as a camera: pick the lens (the telephoto by default) and zoom so the board fills
+ * the picture, calibrate on four doubles (a magnifier shows exactly where each tap lands), then
+ * every dart the camera sees is sent to the big screen with where it landed. Pulling the darts
+ * out moves on to the next player.
  */
 function cameraScorer({ send, state: hostState }) {
   let stream = null;
@@ -2126,30 +2145,44 @@ function cameraScorer({ send, state: hostState }) {
   let mode = 'off'; // off | calibrate | confirm | watch | paused | error
   let log = [];
   let lastHit = null;
+  let lenses = [];
+  let lensId = null; // the camera in use
+  let hwZoom = null; // the camera's own zoom range, when the browser allows it
+  let zoom = 1; // that zoom, or the on-screen zoom when there is none
+  let aim = null; // { at: [x, y], drag: index | null } while a finger is down
+  let note = '';
 
   const el = () => $('#cam');
   const video = () => $('#cam video');
-  const canvas = () => $('#cam canvas');
+  const canvas = () => $('#cam .cam-zoomer canvas');
+  const loupe = () => $('#cam .cam-loupe');
 
   const render = (msg) => {
     const host = el();
     if (!host) return;
     if (!host.querySelector('video')) {
       host.innerHTML = `
-        <div class="cam-view"><video playsinline muted></video><canvas></canvas><b class="cam-badge" hidden></b></div>
+        <div class="cam-view"><div class="cam-zoomer"><video playsinline muted></video><canvas></canvas></div><canvas class="cam-loupe" width="264" height="264" hidden></canvas><b class="cam-badge" hidden></b></div>
+        <div class="cam-tools" id="cam-tools"></div>
         <p class="cam-step" id="cam-step"></p>
         <div class="cam-actions" id="cam-actions"></div>
         <ol class="cam-log" id="cam-log"></ol>`;
-      host.querySelector('canvas').addEventListener('pointerdown', onTap);
+      const c = canvas();
+      c.addEventListener('pointerdown', onDown);
+      c.addEventListener('pointermove', onMove);
+      c.addEventListener('pointerup', onUp);
+      c.addEventListener('pointercancel', () => ((aim = null), (loupe().hidden = true), draw()));
     }
     const step = $('#cam-step');
     const acts = $('#cam-actions');
-    const point = CAL_POINTS[taps.length];
+    const point = CAL_POINTS[Math.min(3, taps.length)];
+    const pre = note ? `<span class="cam-note">${note}</span> ` : '';
     if (mode === 'calibrate') {
-      step.innerHTML = `<b>${t('camCalStep', { n: taps.length + 1 })}</b> ${t('camCalTap', { d: point.label })}`;
+      step.innerHTML = `${pre}<b>${t('camCalStep', { n: taps.length + 1 })}</b> ${t('camCalTap', { d: point.label })} <span class="muted">${t('camCalAim')}</span>`;
       acts.innerHTML = taps.length ? `<button class="btn ghost sm" data-cam="undoTap">${icon('undo')} ${t('undo')}</button>` : '';
+      if (!taps.length && !note) step.innerHTML += `<span class="cam-tip">${t('camTip')}</span>`;
     } else if (mode === 'confirm') {
-      step.innerHTML = t('camConfirm');
+      step.innerHTML = `${pre}${t('camConfirm')} <span class="muted">${t('camDragHint')}</span>`;
       acts.innerHTML = `<button class="btn ghost sm" data-cam="redo">${t('camRedo')}</button><button class="btn primary sm" data-cam="go">${t('camLooksRight')}</button>`;
     } else if (mode === 'watch' || mode === 'paused') {
       step.innerHTML = msg ?? (mode === 'paused' ? t('camPaused') : t('camWatching'));
@@ -2159,26 +2192,93 @@ function cameraScorer({ send, state: hostState }) {
       acts.innerHTML = `<button class="btn primary sm" data-cam="retry">${t('camRetry')}</button>`;
     }
     $('#cam-log').innerHTML = log.slice(-6).reverse().map((l) => `<li dir="ltr"><b>${esc(l.label)}</b><span>${esc(l.note ?? '')}</span></li>`).join('');
+    applyViewZoom();
     draw();
   };
+
+  /** Lens and zoom controls (drawn once per camera, so a slider being dragged is never replaced). */
+  const renderTools = () => {
+    const host = $('#cam-tools');
+    if (!host) return;
+    const name = (l, i) => (l.kind === 'tele' ? t('camLensTele') : l.kind === 'ultra' ? t('camLensUltra') : /back (dual|triple)/i.test(l.label) ? t('camLensAuto') : lenses.filter((x) => x.kind === 'wide').length > 1 ? `${t('camLensWide')} ${i + 1}` : t('camLensWide'));
+    const lensPick = lenses.length > 1
+      ? `<label class="cam-tool"><span>${icon('camera')} ${t('camLens')}</span><select data-cam-lens>${lenses.map((l, i) => `<option value="${esc(l.id)}" ${l.id === lensId ? 'selected' : ''}>${esc(name(l, i))}</option>`).join('')}</select></label>`
+      : '';
+    const range = hwZoom ?? { min: 1, max: 4, step: 0.1 };
+    host.innerHTML = `${lensPick}
+      <label class="cam-tool zoom"><span>${t('camZoom')} <b dir="ltr" id="cam-zoom-v">${zoom.toFixed(1)}×</b></span>
+        <input type="range" data-cam-zoom min="${range.min}" max="${range.max}" step="${range.step}" value="${zoom}" dir="ltr"></label>`;
+    host.querySelector('[data-cam-lens]')?.addEventListener('change', (e) => switchLens(e.target.value));
+    const z = host.querySelector('[data-cam-zoom]');
+    z.addEventListener('input', () => onZoom(+z.value, false));
+    z.addEventListener('change', () => onZoom(+z.value, true));
+  };
+
+  /** Without the camera's own zoom: enlarge the picture on screen, around the board once it is known. */
+  const applyViewZoom = () => {
+    const zr = $('#cam .cam-zoomer');
+    if (!zr) return;
+    const v = video();
+    const z = hwZoom ? 1 : zoom;
+    let ox = 50;
+    let oy = 50;
+    if (cal && v?.videoWidth) {
+      const [cx, cy] = applyH(cal.toImage, 0, 0);
+      ox = Math.min(100, Math.max(0, (cx / v.videoWidth) * 100));
+      oy = Math.min(100, Math.max(0, (cy / v.videoHeight) * 100));
+    }
+    zr.style.transformOrigin = `${ox}% ${oy}%`;
+    zr.style.transform = z > 1 ? `scale(${z})` : '';
+  };
+
+  let zoomBusy = null;
+  const onZoom = async (v, done) => {
+    zoom = v;
+    const lab = $('#cam-zoom-v');
+    if (lab) lab.textContent = `${v.toFixed(1)}×`;
+    if (!hwZoom) {
+      applyViewZoom(); // the picture the camera sees is the same: the calibration still holds
+      if (done) saveLens();
+      return;
+    }
+    clearTimeout(zoomBusy);
+    zoomBusy = setTimeout(() => setZoom(stream, v).catch(() => {}), done ? 0 : 60);
+    if (done) {
+      saveLens();
+      // the camera's zoom changes the picture: the board has to be found again
+      if (cal || taps.length) {
+        stopWatch?.();
+        stopWatch = null;
+        taps = [];
+        cal = null;
+        lastHit = null;
+        mode = 'calibrate';
+        note = t('camZoomRecal');
+        render();
+      }
+    }
+  };
+
+  const saveLens = () => store.set(LENS_KEY, { id: lensId, zoom });
 
   /** The overlay: taps while calibrating, the rings once calibrated, and the last dart. */
   const draw = () => {
     const c = canvas();
     const v = video();
     if (!c || !v?.videoWidth) return;
-    c.width = v.videoWidth;
-    c.height = v.videoHeight;
+    if (c.width !== v.videoWidth) c.width = v.videoWidth;
+    if (c.height !== v.videoHeight) c.height = v.videoHeight;
     const x = c.getContext('2d');
     x.clearRect(0, 0, c.width, c.height);
-    const u = c.width / 640;
+    const u = c.width / 640 / (hwZoom ? 1 : zoom);
     if (cal && mode !== 'calibrate') drawRings(x, cal, { color: mode === 'confirm' ? 'rgba(79,209,197,.95)' : 'rgba(79,209,197,.45)', width: 2 * u });
-    x.fillStyle = '#ff4fa0';
-    for (const [tx, ty] of taps) {
+    const dots = aim && aim.drag == null ? [...taps, aim.at] : taps;
+    dots.forEach(([tx, ty], i) => {
+      x.fillStyle = aim && (aim.drag === i || (aim.drag == null && i === dots.length - 1)) ? '#f5c46b' : '#ff4fa0';
       x.beginPath();
-      x.arc(tx, ty, 7 * u, 0, Math.PI * 2);
+      x.arc(tx, ty, 6 * u, 0, Math.PI * 2);
       x.fill();
-    }
+    });
     if (lastHit && mode === 'watch') {
       x.strokeStyle = '#f5c46b';
       x.lineWidth = 3 * u;
@@ -2188,12 +2288,106 @@ function cameraScorer({ send, state: hostState }) {
     }
   };
 
-  const onTap = (e) => {
-    if (mode !== 'calibrate') return;
+  /** Where a finger is, in camera pixels. */
+  const at = (e) => {
     const c = canvas();
     const r = c.getBoundingClientRect();
-    taps.push([((e.clientX - r.left) / r.width) * c.width, ((e.clientY - r.top) / r.height) * c.height]);
+    return [((e.clientX - r.left) / r.width) * c.width, ((e.clientY - r.top) / r.height) * c.height];
+  };
+
+  /** The magnifier above the finger: the camera picture around the point, 4× closer, with a crosshair. */
+  const showLoupe = (e) => {
+    const lp = loupe();
+    const v = video();
+    const c = canvas();
+    if (!lp || !aim || !v?.videoWidth) return;
+    const view = $('#cam .cam-view').getBoundingClientRect();
+    const r = c.getBoundingClientRect();
+    const css = 150;
+    const shown = r.width / c.width; // screen pixels per camera pixel
+    const half = css / 2 / (shown * 4);
+    const g = lp.getContext('2d');
+    const [ix, iy] = aim.at;
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, lp.width, lp.height);
+    g.drawImage(v, ix - half, iy - half, half * 2, half * 2, 0, 0, lp.width, lp.height);
+    if (cal && aim.drag != null) {
+      g.save();
+      g.translate(lp.width / 2, lp.height / 2);
+      g.scale(lp.width / (half * 2), lp.height / (half * 2));
+      g.translate(-ix, -iy);
+      drawRings(g, cal, { color: 'rgba(79,209,197,.7)', width: half / 60 });
+      g.restore();
+    }
+    g.strokeStyle = '#f5c46b';
+    g.lineWidth = 2;
+    const m = lp.width / 2;
+    g.beginPath();
+    g.moveTo(m, 0);
+    g.lineTo(m, m - 10);
+    g.moveTo(m, m + 10);
+    g.lineTo(m, lp.height);
+    g.moveTo(0, m);
+    g.lineTo(m - 10, m);
+    g.moveTo(m + 10, m);
+    g.lineTo(lp.width, m);
+    g.stroke();
+    g.beginPath();
+    g.arc(m, m, 3, 0, Math.PI * 2);
+    g.stroke();
+    // in the top corner away from the finger, so it never covers the point being aimed at
+    const fx = e.clientX - view.left;
+    const size = Math.min(css, view.height - 8);
+    lp.style.width = lp.style.height = `${size}px`;
+    lp.style.top = '4px';
+    lp.style.left = fx > view.width / 2 ? '4px' : `${view.width - size - 4}px`;
+    lp.hidden = false;
+  };
+
+  const onDown = (e) => {
+    if (mode !== 'calibrate' && mode !== 'confirm') return;
+    const p = at(e);
+    let drag = null;
+    if (mode === 'confirm') {
+      // drag the nearest tap to fine-tune it
+      const c = canvas();
+      const r = c.getBoundingClientRect();
+      const k = r.width / c.width;
+      let best = 34;
+      taps.forEach(([x, y], i) => {
+        const d = Math.hypot((x - p[0]) * k, (y - p[1]) * k);
+        if (d < best) {
+          best = d;
+          drag = i;
+        }
+      });
+      if (drag == null) return;
+    }
+    e.preventDefault();
+    canvas().setPointerCapture?.(e.pointerId);
+    aim = { at: drag == null ? p : taps[drag], drag, from: p, start: drag == null ? p : [...taps[drag]] };
+    showLoupe(e);
+    draw();
+  };
+
+  const onMove = (e) => {
+    if (!aim) return;
+    const p = at(e);
+    // dragging moves the point by the finger's travel, so it never hides under the finger
+    aim.at = aim.drag == null ? p : [aim.start[0] + (p[0] - aim.from[0]) * 0.5, aim.start[1] + (p[1] - aim.from[1]) * 0.5];
+    if (aim.drag != null) taps[aim.drag] = aim.at;
+    showLoupe(e);
+    draw();
+  };
+
+  const onUp = () => {
+    if (!aim) return;
+    loupe().hidden = true;
+    const a = aim;
+    aim = null;
     haptic(10);
+    note = '';
+    if (a.drag == null) taps.push(a.at);
     if (taps.length === 4) {
       cal = calibrateCam(taps);
       mode = cal ? 'confirm' : 'calibrate';
@@ -2202,26 +2396,18 @@ function cameraScorer({ send, state: hostState }) {
     render();
   };
 
-  const save = () => {
-    try {
-      const v = video();
-      localStorage.setItem(CAM_KEY, JSON.stringify({ taps, w: v.videoWidth, h: v.videoHeight }));
-    } catch {
-      /* private mode */
-    }
+  const saveCal = () => {
+    const v = video();
+    store.set(CAM_KEY, { taps, w: v.videoWidth, h: v.videoHeight, lens: lensId, zoom: hwZoom ? zoom : null });
   };
 
-  const restore = () => {
-    try {
-      const s = JSON.parse(localStorage.getItem(CAM_KEY) || 'null');
-      const v = video();
-      if (s?.taps?.length === 4 && s.w === v.videoWidth && s.h === v.videoHeight) {
-        taps = s.taps;
-        cal = calibrateCam(taps);
-        return !!cal;
-      }
-    } catch {
-      /* ignore */
+  const restoreCal = () => {
+    const s = store.get(CAM_KEY);
+    const v = video();
+    if (s?.taps?.length === 4 && s.w === v.videoWidth && s.h === v.videoHeight && (s.lens ?? null) === (lensId ?? null) && (!hwZoom || Math.abs((s.zoom ?? hwZoom.min) - zoom) < 0.05)) {
+      taps = s.taps;
+      cal = calibrateCam(taps);
+      return !!cal;
     }
     return false;
   };
@@ -2274,6 +2460,39 @@ function cameraScorer({ send, state: hostState }) {
     badge.t = setTimeout(() => (b.hidden = true), 1800);
   };
 
+  /** Open a camera and find what it can do; then calibration (or the saved one for this lens and zoom). */
+  const open = async (id) => {
+    stopWatch?.();
+    stopWatch = null;
+    stream?.getTracks().forEach((tr) => tr.stop());
+    stream = await openCamera(video(), { deviceId: id });
+    lensId = stream.getVideoTracks()[0]?.getSettings?.().deviceId ?? id ?? null;
+    hwZoom = zoomRange(stream);
+    const saved = store.get(LENS_KEY);
+    zoom = saved?.id === lensId && Number.isFinite(saved?.zoom) ? saved.zoom : hwZoom ? hwZoom.value : 1;
+    if (hwZoom) {
+      zoom = Math.min(hwZoom.max, Math.max(hwZoom.min, zoom));
+      await setZoom(stream, zoom).catch(() => {});
+    } else zoom = Math.min(4, Math.max(1, zoom));
+    taps = [];
+    cal = null;
+    lastHit = null;
+    mode = restoreCal() ? 'confirm' : 'calibrate';
+    renderTools();
+    render();
+  };
+
+  const switchLens = async (id) => {
+    note = '';
+    try {
+      await open(id);
+      saveLens();
+    } catch {
+      mode = 'error';
+      render(t('camNoCamera'));
+    }
+  };
+
   const start = async () => {
     render();
     if (stream) return;
@@ -2282,20 +2501,21 @@ function cameraScorer({ send, state: hostState }) {
       return render(t('camNoCamera'));
     }
     try {
-      stream = await openCamera(video());
+      const saved = store.get(LENS_KEY);
+      await open(saved?.id ?? null);
+      // the lens names show once the camera is allowed; the first time, go to the telephoto
+      lenses = await listLenses();
+      const tele = lenses.find((l) => l.kind === 'tele');
+      if (!saved?.id && tele && tele.id !== lensId) {
+        await open(tele.id).catch(() => {});
+        saveLens();
+      }
+      renderTools();
       try {
         wakeLock = await navigator.wakeLock?.request('screen');
       } catch {
         /* optional */
       }
-      if (restore()) {
-        mode = 'confirm';
-      } else {
-        taps = [];
-        cal = null;
-        mode = 'calibrate';
-      }
-      render();
     } catch (e) {
       mode = 'error';
       render(e?.name === 'NotAllowedError' ? t('camDenied') : t('camNoCamera'));
@@ -2316,12 +2536,14 @@ function cameraScorer({ send, state: hostState }) {
     if (a === 'undoTap') taps.pop();
     else if (a === 'redo') {
       stopWatch?.();
+      stopWatch = null;
       taps = [];
       cal = null;
       lastHit = null;
+      note = '';
       mode = 'calibrate';
     } else if (a === 'go') {
-      save();
+      saveCal();
       watch();
       return;
     } else if (a === 'pause') {
