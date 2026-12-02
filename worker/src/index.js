@@ -1,0 +1,122 @@
+// BULLSEYE live commentary server (Cloudflare Worker).
+//
+// POST /line  { lang, personality, moment, facts, recent }  ->  { text, audio }
+//   Claude writes one fresh line of TV-style commentary for exactly this moment of the
+//   game, then ElevenLabs says it; the reply carries the line and the speech (base64 MP3).
+// GET /health  ->  { ok, voice }  (for the game's "Test" button)
+//
+// The API keys live here as Worker secrets, never in the public site. The game must send
+// the group's ACCESS_TOKEN, and only ALLOWED_ORIGIN may call it from a browser.
+import Anthropic from '@anthropic-ai/sdk';
+
+const PERSONAS = {
+  classic: 'a warm, experienced TV darts commentator: knowledgeable, measured, with the odd dry aside',
+  hype: 'an over-the-top hype announcer: big energy, exclamations, the crowd in your voice',
+  roast: 'a cheeky friend roasting the players: teasing but affectionate, never cruel',
+  dry: 'a bone-dry, deadpan commentator: understated, ironic, few words',
+};
+
+function systemPrompt({ lang, personality, gender }) {
+  const persona = PERSONAS[personality] ?? PERSONAS.classic;
+  const he = lang === 'he';
+  return [
+    `You are the live commentator on a darts night among friends, broadcast like TV. You are ${persona}.`,
+    'Each request describes the moment that just happened in the game, with the facts: who threw, the three darts, the turn score, what is left, the match situation, and the players\' history.',
+    'Write ONE line that a commentator would say out loud right now, reacting to this exact moment. Make it specific: use names, the darts actually thrown, what is left, who is ahead, streaks and history, the way a real commentator connects the moment to the story of the match.',
+    'The caller has already announced the score, so add colour rather than just repeating the number.',
+    'Sound spoken, not written: short sentences, natural rhythm, the way people really talk. 6 to 22 words. No emojis, no hashtags, no stage directions, no quotation marks.',
+    'Never repeat or closely rephrase any of the recent lines you are given.',
+    he
+      ? `Speak everyday Israeli Hebrew, the way a sports commentator talks on TV. Write numbers as Hebrew words, not digits (״מאה ארבעים״, not 140). Darts terms in Hebrew as players say them: טריפל, דאבל, בול, בולסאיי, סגירה, לג. You are ${gender === 'male' ? 'a man: speak about yourself in the masculine' : 'a woman: speak about yourself in the feminine'}. Players may be men or women: never use a gendered verb or adjective about a player; use the name, nouns, the plural, or impersonal phrasing instead.`
+      : 'Speak natural British-flavoured English, like a darts broadcast. Write numbers as words (one hundred and forty).',
+    'Reply with the line only.',
+  ].join('\n');
+}
+
+const cors = (env, origin) => ({
+  'Access-Control-Allow-Origin': origin && origin === env.ALLOWED_ORIGIN ? origin : env.ALLOWED_ORIGIN,
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+  'Access-Control-Max-Age': '86400',
+  Vary: 'Origin',
+});
+
+const json = (env, origin, body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...cors(env, origin) } });
+
+const toB64 = (buf) => {
+  const bytes = new Uint8Array(buf);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+
+async function writeLine(env, { lang, personality, moment, facts, recent }) {
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const response = await client.beta.messages.create({
+    model: 'claude-opus-5-5',
+    max_tokens: 2000,
+    output_config: { effort: 'low' }, // a short line, wanted fast
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+    system: systemPrompt({ lang, personality, gender: env.VOICE_GENDER }),
+    messages: [
+      {
+        role: 'user',
+        content: JSON.stringify({ moment, facts, recent_lines: (recent ?? []).slice(-8) }),
+      },
+    ],
+  });
+  if (response.stop_reason === 'refusal') return null;
+  const text = response.content
+    .filter((b) => b.type === 'text')
+    .map((b) => b.text)
+    .join(' ')
+    .replace(/^["״'“”]+|["״'“”]+$/g, '')
+    .trim();
+  return text || null;
+}
+
+async function voice(env, text) {
+  if (!env.ELEVENLABS_VOICE_ID) return null;
+  const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(env.ELEVENLABS_VOICE_ID)}?output_format=mp3_44100_64`, {
+    method: 'POST',
+    headers: { 'xi-api-key': env.ELEVENLABS_API_KEY, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
+    body: JSON.stringify({ text, model_id: env.ELEVENLABS_MODEL || 'eleven_v3' }),
+  });
+  if (!res.ok) {
+    console.log('tts', res.status, (await res.text()).slice(0, 300));
+    return null;
+  }
+  return toB64(await res.arrayBuffer());
+}
+
+export default {
+  async fetch(request, env) {
+    const origin = request.headers.get('Origin');
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env, origin) });
+    if (origin && origin !== env.ALLOWED_ORIGIN) return json(env, origin, { error: 'origin' }, 403);
+    const token = (request.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '');
+    if (!env.ACCESS_TOKEN || token !== env.ACCESS_TOKEN) return json(env, origin, { error: 'token' }, 401);
+
+    const { pathname } = new URL(request.url);
+    if (request.method === 'GET' && pathname === '/health') return json(env, origin, { ok: true, voice: !!env.ELEVENLABS_VOICE_ID });
+    if (request.method !== 'POST' || pathname !== '/line') return json(env, origin, { error: 'not found' }, 404);
+
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json(env, origin, { error: 'bad json' }, 400);
+    }
+    if (JSON.stringify(body).length > 12000) return json(env, origin, { error: 'too big' }, 413);
+    try {
+      const text = await writeLine(env, body);
+      if (!text) return json(env, origin, { error: 'no line' }, 502);
+      const audio = await voice(env, text);
+      return json(env, origin, { text, audio });
+    } catch (e) {
+      console.log('line', e?.status ?? '', e?.message ?? e);
+      return json(env, origin, { error: 'upstream', status: e?.status ?? null }, 502);
+    }
+  },
+};

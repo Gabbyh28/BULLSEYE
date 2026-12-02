@@ -8,7 +8,8 @@ import { sfx, say, confetti, callout, configureFx, haptic, unlockSpeech, voiceSt
 import { load, save, flush, recordLeg, recordMatch, resetStats, exportBackup, readBackup, restoreBackup, photoKey, rivalry, cleanTheme, doublesReport, grantBadges } from './storage.js';
 import { t, setLang, getLang } from './i18n.js';
 import { call180, callTurnScore, callBust, callGameShot, callUpNext, callIntro, callVersus, callGameOn, callRivalry, callChampion, callCheck } from './caller.js';
-import { initVoice, configureVoice, unlockVoice, warmVoice, voiceReady, speak, commentTake } from './voice.js';
+import { initVoice, configureVoice, unlockVoice, warmVoice, voiceReady, speak, speakAudio, commentTake } from './voice.js';
+import { liveOn, liveBusy, liveLine, liveConfig, setLiveConfig, liveCheck } from './live.js';
 import { hasNameVoice } from './clips.js';
 import { playWalkOn } from './walkon.js';
 import { FLIGHTS, BARRELS, drawFlight, drawDartPreview } from './dartstyle.js';
@@ -1206,7 +1207,9 @@ function celebrate(events, after, player) {
 function handleEvents(events, before, after, player) {
   if (events.includes('turn-end') && !after.winners) {
     const rec = after.turns.at(-1);
-    const m = rec && turnMoment(rec, turnContext(before, after, rec));
+    let m = rec && turnMoment(rec, turnContext(before, after, rec));
+    // live commentary has something fresh to say about every turn
+    if (!m && rec && liveOn() && prefs.commentary !== 'off') m = { situation: 'turn', vars: { name: pinfo(rec.thrower ?? rec.pid).name }, big: false };
     if (m) setTimeout(() => commentate(m), events.includes('180') ? 2600 : events.includes('bust') ? 1500 : 1200);
   }
   const host = $('#callouts');
@@ -1454,7 +1457,26 @@ function commentate(moment, { force = false } = {}) {
   if (!moment || !prefs.commentary || prefs.commentary === 'off' || state.view !== 'game') return;
   const turnNo = (match()?.legNo ?? 0) * 1000 + (leg()?.turns.length ?? 0);
   if (commentary.match !== match()?.started) Object.assign(commentary, { match: match()?.started, lastTurn: -9 }); // a new match starts the count again
-  if (!force && !moment.big && (turnNo - commentary.lastTurn < 2 || Math.random() > 0.45)) return;
+  const live = liveOn();
+  if (!force && !moment.big && !live && (turnNo - commentary.lastTurn < 2 || Math.random() > 0.45)) return;
+  if (live && !liveBusy()) {
+    commentary.lastTurn = turnNo;
+    const view = state.view;
+    liveLine({ lang: getLang(), personality: prefs.commentary, moment: { situation: moment.situation, ...moment.vars }, facts: liveFacts(moment) }).then((r) => {
+      if (state.view !== view) return;
+      if (!r) return commentateRecorded(moment, turnNo); // server slow or down: the recorded lines
+      showCaption(r.text);
+      if (!r.audio) say(r.text, { rate: 1.03 });
+      else speakAudio(r.audio);
+    });
+    return;
+  }
+  if (live) return; // still answering the last moment
+  commentateRecorded(moment, turnNo);
+}
+
+/** The recorded commentator (or the device voice), for when there is no live server. */
+function commentateRecorded(moment, turnNo) {
   // Hebrew: the recorded commentator, with the player's name in front where the line calls for it
   if (getLang() === 'he' && voiceReady()) {
     const c = commentTake(prefs.commentary, moment.situation);
@@ -1471,6 +1493,51 @@ function commentate(moment, { force = false } = {}) {
   commentary.lastTurn = turnNo;
   showCaption(text);
   say(text, { rate: 1.03 });
+}
+
+/** Everything the live commentator may need about this moment: the match, the scores, the turn, the story. */
+function liveFacts(moment) {
+  const m = match();
+  const L = leg();
+  if (!m || !L) return {};
+  const x01 = isX01(L.mode);
+  const rec = L.turns.at(-1);
+  const pname = (pid) => pinfo(pid).name;
+  const players = L.players.map((p) => {
+    const mine = L.turns.filter((t) => t.pid === p.pid);
+    const darts = mine.reduce((n, t) => n + t.darts.length, 0);
+    const pts = mine.reduce((n, t) => n + (t.counted ?? 0), 0);
+    const st = data.stats[photoKey(pname(p.pid))];
+    return {
+      name: pname(p.pid),
+      ...(x01 ? { left: p.score } : { score: p.score }),
+      average_this_leg: darts ? Math.round((pts / darts) * 30) / 10 : null,
+      legs_won: m.legWins?.[p.pid] ?? 0,
+      ...(m.config.format === 'legs' && m.config.sets > 1 ? { sets_won: m.setWins?.[p.pid] ?? 0 } : {}),
+      career: st ? { best_turn: st.bestTurn ?? null, one_eighties: st.t180 ?? 0, legs_played: st.legs ?? null } : null,
+    };
+  });
+  const facts = {
+    game: L.mode,
+    format: m.config.format,
+    legs_to_win: m.config.format !== 'single' ? m.config.legs : 1,
+    leg_number: m.legNo ?? 1,
+    players,
+  };
+  if (rec && moment.situation !== 'start' && !String(moment.situation).startsWith('start')) {
+    facts.last_turn = {
+      thrower: pname(rec.thrower ?? rec.pid),
+      darts: rec.darts.map((d) => d.label),
+      scored: rec.counted,
+      bust: !!rec.bust,
+      ...(x01 ? { left_after: rec.after, finish_on: rec.after <= 170 && !!checkout(rec.after, 3, L.doubleOut) } : {}),
+    };
+  }
+  if (players.length === 2 && !teamsOn()) {
+    const r = rivalry(players[0].name, players[1].name, data.history);
+    if (r?.played) facts.head_to_head = { played: r.played, [players[0].name]: r.a, [players[1].name]: r.b, streak: r.streak, streak_holder: r.streak ? (r.streakA ? players[0].name : players[1].name) : null };
+  }
+  return facts;
 }
 
 /** A TV-style caption for the commentator's line, low on the board. */
@@ -3342,6 +3409,13 @@ function openSettings() {
       <label class="field commentary-pick"><span class="label">${icon('mic')} ${t('commentator')}</span>
         <select data-pref-select="commentary">${['off', ...PERSONALITIES].map((k) => `<option value="${k}" ${(prefs.commentary ?? 'classic') === k ? 'selected' : ''}>${t('comm_' + k)}</option>`).join('')}</select>
       </label>
+      <details class="live-box" ${liveConfig() ? 'open' : ''}>
+        <summary>${icon('mic')} ${t('liveTitle')} <b class="live-state ${liveConfig() ? 'on' : ''}">${liveConfig() ? t('liveOn') : t('liveOff')}</b></summary>
+        <p class="muted">${t('liveHint')}</p>
+        <label class="field"><span class="label">${t('liveUrl')}</span><input id="live-url" type="url" dir="ltr" placeholder="https://bullseye-live.example.workers.dev" value="${esc(liveConfig()?.url ?? '')}"></label>
+        <label class="field"><span class="label">${t('liveToken')}</span><input id="live-token" type="password" dir="ltr" autocomplete="off" value="${esc(liveConfig()?.token ?? '')}"></label>
+        <div class="live-actions"><button class="btn primary sm" data-live="save">${t('liveSave')}</button>${liveConfig() ? `<button class="btn ghost sm" data-live="off">${t('liveRemove')}</button>` : ''}<span id="live-msg" class="muted"></span></div>
+      </details>
       <div class="voice-check">
         ${voicePicker()}
         <p class="voice-status" id="voice-status">${voiceLine()}</p>
@@ -3404,6 +3478,31 @@ function openSettings() {
   };
   const prev = root.onclick;
   root.onclick = (e) => {
+    const lv = e.target.closest('[data-live]');
+    if (lv) {
+      const msg = $('#live-msg');
+      if (lv.dataset.live === 'off') {
+        setLiveConfig(null, null);
+        openSettings();
+        return;
+      }
+      const url = $('#live-url').value.trim();
+      const token = $('#live-token').value.trim();
+      if (!/^https:\/\//.test(url) || !token) {
+        msg.textContent = t('liveNeed');
+        return;
+      }
+      msg.textContent = t('liveChecking');
+      liveCheck(url, token).then((r) => {
+        if (r === 'ok' || r === 'novoice') {
+          setLiveConfig(url, token);
+          msg.textContent = r === 'ok' ? t('liveOk') : t('liveNoVoice');
+          const st = $('.live-state');
+          if (st) (st.textContent = t('liveOn')), st.classList.add('on');
+        } else msg.textContent = r === 'token' ? t('liveBadToken') : t('liveDown');
+      });
+      return;
+    }
     if (e.target.closest('[data-test-voice]')) {
       callCheck(prefs.lang, data.roster[0]?.name);
       setTimeout(() => {

@@ -2398,3 +2398,12 @@ html.in-game.tv .view-game { height: 100dvh; }
   .cer-podium-wrap { height: 34vh; }
   .cer-face { width: 48px; height: 48px; font-size: 1.6rem; }
 }
+
+/* live commentary settings */
+.live-box { margin: 6px 0 12px; padding: 10px 12px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 12px; }
+.live-box summary { cursor: pointer; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.live-box .live-state { margin-inline-start: auto; font-size: .8em; padding: 2px 8px; border-radius: 99px; background: rgba(255,255,255,.08); color: var(--muted, #aaa); }
+.live-box .live-state.on { background: rgba(52, 211, 153, .18); color: #34d399; }
+.live-box .field { margin-top: 8px; }
+.live-box input { width: 100%; }
+.live-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }

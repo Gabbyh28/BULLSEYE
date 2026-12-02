@@ -169,6 +169,22 @@ export async function speak(parts, { interrupt = false } = {}) {
   return true;
 }
 
+/** Play speech that arrived as MP3 bytes (the live commentator), in the same queue as the recorded lines. */
+export async function speakAudio(bytes, { interrupt = false } = {}) {
+  if (!on.voice || !bytes) return false;
+  const c = audio();
+  if (!c) return false;
+  try {
+    const buf = await decode(c, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    if (interrupt) stopAll();
+    queue.push([buf]);
+    pump();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The first take of a fixed line that exists ("max" → "max.1"), chosen at random. */
 export function take(base) {
   const all = Object.keys(lines ?? {}).filter((k) => k.startsWith(`${base}.`) && /^\d+$/.test(k.slice(base.length + 1)));
