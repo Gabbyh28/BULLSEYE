@@ -17,7 +17,7 @@ import { initClips, hasClip, hasOwnClip, clipUrl, clipCut, saveClip, removeClip,
 import { hostRoom, joinRoom, qrSvg, remoteUrl, remoteCodeFromHash } from './remote.js';
 import { playerCard, stinger, legStats, legNumbers } from './broadcast.js';
 import { ceremony } from './ceremony.js';
-import { CAL_POINTS, DartDetector, calibrate as calibrateCam, openCamera, watchVideo, drawRings, applyH, listLenses, zoomRange, setZoom, holdCamera, refineTaps } from './camscore.js';
+import { CAL_POINTS, DartDetector, calibrate as calibrateCam, openCamera, watchVideo, drawRings, applyH, listLenses, zoomRange, setZoom, holdCamera, refineTaps, moreDetail, boardPixels } from './camscore.js';
 import { PERSONALITIES, line as commentLine, turnMoment, checkoutMoment, startMoment, endMoment } from './commentary.js';
 
 const data = load();
@@ -2183,7 +2183,7 @@ function cameraScorer({ send, state: hostState }) {
       acts.innerHTML = taps.length ? `<button class="btn ghost sm" data-cam="undoTap">${icon('undo')} ${t('undo')}</button>` : '';
       if (!taps.length && !note) step.innerHTML += `<span class="cam-tip">${t('camTip')}</span>`;
     } else if (mode === 'confirm') {
-      step.innerHTML = `${pre}${t('camConfirm')} <span class="muted">${t('camDragHint')}</span>`;
+      step.innerHTML = `${pre}${t('camConfirm')} <span class="muted">${t('camDragHint')}</span>${smallNote()}`;
       acts.innerHTML = `<button class="btn ghost sm" data-cam="redo">${t('camRedo')}</button><button class="btn ghost sm" data-cam="snap">${t('camSnapAgain')}</button><button class="btn primary sm" data-cam="go">${t('camLooksRight')}</button>`;
     } else if (mode === 'watch' || mode === 'paused') {
       step.innerHTML = msg ?? (mode === 'paused' ? t('camPaused') : t('camWatching'));
@@ -2195,6 +2195,16 @@ function cameraScorer({ send, state: hostState }) {
     $('#cam-log').innerHTML = log.slice(-6).reverse().map((l) => `<li dir="ltr"><b>${esc(l.label)}</b><span>${esc(l.note ?? '')}</span></li>`).join('');
     applyViewZoom();
     draw();
+  };
+
+  /** The board too small in the camera picture to see darts: say so, and what would help. */
+  const smallNote = () => {
+    if (!cal) return '';
+    const r = boardPixels(cal);
+    if (r >= 170) return '';
+    const firefox = /firefox/i.test(navigator.userAgent);
+    const fix = hwZoom ? t('camSmallZoom') : firefox ? t('camSmallChrome') : lenses.length > 1 ? t('camSmallCloser') : t('camSmallNear');
+    return `<span class="cam-warn">${t('camSmall', { n: Math.round(r * 2) })} ${fix}</span>`;
   };
 
   /** Lens and zoom controls (drawn once per camera, so a slider being dragged is never replaced). */
@@ -2468,6 +2478,7 @@ function cameraScorer({ send, state: hostState }) {
       },
     });
     detector.debug = (d) => {
+      d.cal = cal;
       snaps.push(d);
       if (snaps.length > 8) snaps.shift();
     };
@@ -2513,7 +2524,7 @@ function cameraScorer({ send, state: hostState }) {
       g.translate(x0, 0);
       g.scale(s / d.scale, s / d.scale);
       g.translate(-d.offset[0], -d.offset[1]);
-      drawRings(g, cal, { color: 'rgba(79,209,197,.55)', width: d.scale / s });
+      drawRings(g, d.cal ?? cal, { color: 'rgba(79,209,197,.55)', width: d.scale / s });
       g.restore();
     }
     const P = ([x, y]) => [pw + 6 + x * s, y * s];
@@ -2632,7 +2643,11 @@ function cameraScorer({ send, state: hostState }) {
     if (hwZoom) {
       zoom = Math.min(hwZoom.max, Math.max(hwZoom.min, zoom));
       await setZoom(stream, zoom).catch(() => {});
-    } else zoom = Math.min(4, Math.max(1, zoom));
+    } else {
+      zoom = Math.min(4, Math.max(1, zoom));
+      await moreDetail(stream);
+      await new Promise((r) => setTimeout(r, 300)); // the new size reaches the video
+    }
     taps = [];
     cal = null;
     lastHit = null;

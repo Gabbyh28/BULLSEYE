@@ -910,6 +910,31 @@ export function zoomRange(stream) {
   return { min: caps.zoom.min, max: caps.zoom.max, step: caps.zoom.step || 0.1, value: track.getSettings?.().zoom ?? caps.zoom.min };
 }
 
+/** Without the camera's own zoom, ask for the most pixels the camera gives (the board is then a small part of the picture). */
+export async function moreDetail(stream) {
+  const track = stream?.getVideoTracks?.()[0];
+  if (!track?.applyConstraints) return;
+  const { width = 0, height = 0 } = track.getSettings?.() ?? {};
+  const portrait = height > width;
+  try {
+    await track.applyConstraints(portrait ? { width: { ideal: 2160 }, height: { ideal: 3840 } } : { width: { ideal: 3840 }, height: { ideal: 2160 } });
+  } catch {
+    /* keep what it has */
+  }
+}
+
+/** How big the board is in the camera picture: the double ring's radius in camera pixels. */
+export function boardPixels(cal) {
+  let r = 0;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const [x, y] = applyH(cal.toImage, Math.cos(a) * 170, Math.sin(a) * 170);
+    const [cx, cy] = applyH(cal.toImage, 0, 0);
+    r += Math.hypot(x - cx, y - cy) / 8;
+  }
+  return r;
+}
+
 export async function setZoom(stream, value) {
   const track = stream?.getVideoTracks?.()[0];
   if (!track) return;
