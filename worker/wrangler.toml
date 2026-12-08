@@ -3,16 +3,19 @@
 #   ANTHROPIC_API_KEY   Claude API key (console.anthropic.com)
 #   ELEVENLABS_API_KEY  ElevenLabs API key (elevenlabs.io)
 #   ACCESS_TOKEN        any long random phrase; the game sends it so only your group can use the server
+# Set in the Cloudflare dashboard (Settings -> Variables and Secrets), kept across deploys:
+#   ELEVENLABS_VOICE_ID the ElevenLabs voice (Voice Library -> your voice -> ID)
 name = "bullseye-live"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
+# keep the variables set in the dashboard (the voice id) when the server is rebuilt
+keep_vars = true
 
 [vars]
 # The site allowed to call this server.
 ALLOWED_ORIGIN = "https://gabbyh28.github.io"
-# The ElevenLabs voice and model. Pick a voice in the ElevenLabs Voice Library and paste its id.
-ELEVENLABS_VOICE_ID = ""
+# The ElevenLabs speech model (the voice id is set in the dashboard, see above).
 ELEVENLABS_MODEL = "eleven_v3"
 # "female" or "male": how the commentator speaks about themselves in Hebrew.
 VOICE_GENDER = "female"
