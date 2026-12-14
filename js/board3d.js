@@ -1381,7 +1381,9 @@ export class Board3D {
     const pitch = (14 + Math.random() * 6) * DEG;
     const dir = new THREE.Vector3(Math.sin(yaw), Math.sin(pitch), 1).normalize();
     const finalQ = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-    const tip = new THREE.Vector3(dart.x * U, -dart.y * U, -0.035);
+    // how deep it sinks and how it sits around its own axis differ every throw
+    const tip = new THREE.Vector3(dart.x * U, -dart.y * U, -0.022 - Math.random() * 0.03);
+    model.rotation.y = Math.random() * Math.PI * 2;
     holder.position.copy(tip);
     holder.quaternion.copy(finalQ);
     this.dartGroup.add(holder);
@@ -1396,12 +1398,14 @@ export class Board3D {
     const arc = 1.1;
     const prev = new THREE.Vector3().copy(start);
     holder.visible = false;
+    const trail = this.trail(color);
     this.anims.push((now) => {
       const k = clamp((now - t0) / dur, 0, 1);
       holder.visible = true;
       const pos = new THREE.Vector3().lerpVectors(start, tip, k);
       pos.y += arc * 4 * k * (1 - k);
       holder.position.copy(pos);
+      trail.push(pos, k >= 1);
       const vel = pos.clone().sub(prev);
       prev.copy(pos);
       if (k < 1 && vel.lengthSq() > 1e-8) {
@@ -1974,6 +1978,51 @@ export class Board3D {
     });
   }
 
+  /**
+   * A short motion streak behind a flying dart: the last few positions as a thin tube that
+   * fades away once the dart lands.
+   */
+  trail(color) {
+    const pts = [];
+    const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.6), transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending });
+    let mesh = null;
+    let fading = 0;
+    const build = () => {
+      if (mesh) {
+        this.fx.remove(mesh);
+        mesh.geometry.dispose();
+      }
+      if (pts.length < 3) return;
+      const curve = new THREE.CatmullRomCurve3(pts);
+      mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.012, 5, false), mat);
+      this.fx.add(mesh);
+    };
+    return {
+      push: (p, landed) => {
+        if (document.documentElement.dataset.motion === 'off') return;
+        if (!landed) {
+          pts.push(p.clone());
+          if (pts.length > 7) pts.shift();
+          build();
+          return;
+        }
+        if (fading) return;
+        fading = performance.now();
+        this.anims.push((now) => {
+          const k = (now - fading) / 220;
+          mat.opacity = 0.35 * Math.max(0, 1 - k);
+          if (k < 1) return true;
+          if (mesh) {
+            this.fx.remove(mesh);
+            mesh.geometry.dispose();
+          }
+          mat.dispose();
+          return false;
+        });
+      },
+    };
+  }
+
   impact(entry, { label = true } = {}) {
     const { holder, dart } = entry;
     this.shake = dart.mult >= 2 ? 0.05 : 0.025;
@@ -1996,6 +2045,13 @@ export class Board3D {
       qa.setFromAxisAngle(ax, Math.sin(k * Math.PI * 15) * strength * env);
       qb.setFromAxisAngle(az, Math.sin(k * Math.PI * 11 + 1.3) * strength * 0.45 * env);
       holder.quaternion.copy(base).multiply(qa).multiply(qb);
+      // the flights flutter and settle
+      const fl = entry.model?.userData.flights;
+      if (fl) {
+        fl.userData.rest ??= fl.rotation.y;
+        fl.rotation.y = fl.userData.rest + Math.sin(k * Math.PI * 9) * 0.22 * Math.exp(-k * 3.2);
+        fl.scale.x = fl.scale.z = 1 + Math.sin(k * Math.PI * 13) * 0.05 * env;
+      }
       return true;
     });
     // Fibre bits: a few heavier flecks of sisal knocked loose, falling away
