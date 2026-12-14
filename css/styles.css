@@ -2178,19 +2178,19 @@ html.in-game.tv .view-game { height: 100dvh; }
 .lg-score { display: inline-flex; gap: .3em; }
 .lg-score i { font-style: normal; }
 
-/* ═══════════ realism: a real arena behind everything ═══════════ */
+/* ═══════════ realism: the venue, rendered in Blender (tools/blender/venues.py), behind everything ═══════════ */
 .backdrop::before {
   content: '';
   position: absolute;
   inset: 0;
-  background: url('../assets/real/stage.jpg') center 38% / cover no-repeat;
+  background: url('../assets/env/arena-bg.jpg') center 40% / cover no-repeat;
   opacity: .62;
   filter: saturate(.85) brightness(.9);
 }
 /* the venue (Settings -> Venue): a pub or a basement game room instead of the arena */
-html[data-venue='pub'] .backdrop::before { background-image: url('../assets/env/pub.jpg'); background-position: center 46%; filter: saturate(.9) brightness(.8) blur(2px); }
-html[data-venue='basement'] .backdrop::before { background-image: url('../assets/env/basement.jpg'); background-position: center 50%; filter: saturate(.9) brightness(.8) blur(2px); }
-/* keep the theme's colour: its glows sit over the photo */
+html[data-venue='pub'] .backdrop::before { background-image: url('../assets/env/pub-bg.jpg'); background-position: center 45%; filter: saturate(.9) brightness(.8) blur(2px); }
+html[data-venue='basement'] .backdrop::before { background-image: url('../assets/env/basement-bg.jpg'); background-position: center 45%; filter: saturate(.9) brightness(.8) blur(2px); }
+/* keep the theme's colour: its glows sit over the render */
 .backdrop .glow { mix-blend-mode: soft-light; opacity: .65; }
 [data-tone='light'] .backdrop::before, [data-theme='daylight'] .backdrop::before { display: none; }
 [data-tone='light'] .backdrop .glow, [data-theme='daylight'] .backdrop .glow { mix-blend-mode: normal; opacity: .5; }

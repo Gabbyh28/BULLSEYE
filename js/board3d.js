@@ -57,10 +57,11 @@ function canvasTex(w, h, draw, { srgb = true, repeat = false } = {}) {
   return t;
 }
 
-/* ───────────── photographic assets ───────────── */
+/* ───────────── rendered assets ───────────── */
 
-// A macro photo of real bristle (sisal) and a photo of an arena crowd. Boards
-// draw procedurally until they arrive, then redraw with them.
+// Everything here is rendered in Blender, no photos: a sisal fibre tile and the face's fibre
+// and contact-shadow detail (tools/blender/board_face.py, procedural sisal) and the arena's
+// stands (tools/blender/venues.py). Boards draw procedurally until they arrive, then redraw.
 const PHOTO = { sisal: null, crowd: null };
 const boards = new Set();
 function loadPhoto(key, src) {
@@ -73,11 +74,11 @@ function loadPhoto(key, src) {
   };
   img.src = src;
 }
-loadPhoto('sisal', 'assets/real/sisal.jpg');
-// The face baked in Blender (tools/blender/board_face.py) from a sisal photo made with AI:
-// fibre light and shade plus the contact shadows of the real wires, staples and numbers.
+loadPhoto('sisal', 'assets/board/sisal-tile.jpg');
+// The face baked in Blender: fibre light and shade plus the contact shadows of the real
+// wires, staples and numbers.
 loadPhoto('detail', 'assets/board/face-detail.jpg');
-loadPhoto('crowd', 'assets/real/crowd.jpg');
+loadPhoto('crowd', 'assets/env/arena-crowd.jpg');
 
 /** The sisal photo mirrored 2×2, so tiling it never shows a seam. */
 let sisalTile = null;
@@ -614,9 +615,8 @@ function venueWallTexture(venue) {
         .loadAsync(`assets/env/wall-${venue}.jpg`)
         .then((t) => {
           t.colorSpace = THREE.SRGBColorSpace;
-          t.wrapS = t.wrapT = THREE.RepeatWrapping;
-          const n = venue === 'pub' ? 3.4 : 2;
-          t.repeat.set(n, n);
+          // rendered for this exact plane: 4 x 4 m around the board, lit as in the room
+          t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
           t.anisotropy = 8;
           return t;
         })
@@ -631,7 +631,7 @@ function loadStageModel() {
   return stageModel;
 }
 
-/* The venue panoramas (made with AI), shared by every board. */
+/* The venue panoramas, rendered in Blender from the player's eyes, shared by every board. */
 const venueTex = new Map();
 function venueTexture(venue) {
   if (!venueTex.has(venue))
@@ -1062,7 +1062,7 @@ export class Board3D {
     venueWallTexture(venue).then((t) => {
       if (!t || this.dead || this.venue !== venue) return;
       this.wallMat.map = t;
-      this.wallMat.color.set(venue === 'pub' ? '#a8978a' : '#b4b4b4');
+      this.wallMat.color.set('#d0d0d0'); // the render already holds the room's light
       this.wallMat.emissive.set('#000000');
       this.wallMat.emissiveMap = null;
       this.wallMat.emissiveIntensity = 0;
@@ -1501,7 +1501,7 @@ export class Board3D {
     this.crowd = buildCrowd({ name, color });
     this.cineSet.push(this.crowd.group);
     if (PHOTO.crowd) {
-      // a real crowd, photographed from the stage, along the side of the arena
+      // the arena's stands seen from the stage (rendered in Blender), along the side
       const tex = new THREE.Texture(PHOTO.crowd);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.needsUpdate = true;
