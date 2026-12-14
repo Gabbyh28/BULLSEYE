@@ -5,9 +5,10 @@ Run with Blender's Python module (bpy) or Blender itself:
     python board_face.py <sisal-tile.png> <out-dir> [size]
     blender -b -P board_face.py -- procedural <out-dir> [size]
 
-'procedural' grows the sisal in shader nodes, with no picture: each fibre end is a Voronoi
-cell about 0.45 mm across, rounded and shadowed at its rim, with its own shade; the fibres
-gather in bundles a few millimetres wide, and the bundles lean in slightly different ways.
+'procedural' grows the sisal in shader nodes, with no picture: the fibres clump into soft
+tufts (distorted fractal noise) topped by small rounded fibre ends with frayed outlines,
+each with its own shade; the tufts gather in bundles a few millimetres wide, and the
+bundles lean in slightly different ways. Add 'fibre' after the size to bake only the fibre.
 
 It builds the real board hardware first (board.py: wires, staples, raised numbers, on the
 regulation radii), lays a sisal face under it textured with the photographed fibre tile,
@@ -27,6 +28,7 @@ argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
 TILE = None if argv[0] == "procedural" else os.path.abspath(argv[0])
 OUT = os.path.abspath(argv[1] if len(argv) > 1 else ".")
 SIZE = int(argv[2]) if len(argv) > 2 else 2048
+FIBRE_ONLY = len(argv) > 3 and argv[3] == "fibre"  # quick look at the sisal alone
 HERE = os.path.dirname(os.path.abspath(__file__))
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
@@ -105,22 +107,41 @@ else:
     L.new(wv.outputs["Vector"], ws.inputs[0])
     pos = N.new("ShaderNodeVectorMath"); pos.operation = "ADD"
     L.new(tc.outputs["Object"], pos.inputs[0]); L.new(ws.outputs["Vector"], pos.inputs[1])
-    # fibre ends: Voronoi cells ~0.45 mm, rounded tops, a dark gap at each rim
+    # fluffy clumps: distorted fractal noise, squeezed so tufts stand apart from the gaps
+    clump = N.new("ShaderNodeTexNoise")
+    clump.inputs["Scale"].default_value = 120
+    clump.inputs["Detail"].default_value = 6
+    clump.inputs["Roughness"].default_value = 0.62
+    clump.inputs["Distortion"].default_value = 1.4
+    L.new(pos.outputs["Vector"], clump.inputs["Vector"])
+    squeeze = N.new("ShaderNodeMapRange")
+    squeeze.interpolation_type = "SMOOTHSTEP"
+    squeeze.inputs["From Min"].default_value = 0.36
+    squeeze.inputs["From Max"].default_value = 0.66
+    L.new(clump.outputs["Fac"], squeeze.inputs["Value"])
+    # fibre ends: small rounded tops, their outlines frayed by fine noise
+    fray = N.new("ShaderNodeTexNoise")
+    fray.inputs["Scale"].default_value = 400
+    L.new(tc.outputs["Object"], fray.inputs["Vector"])
+    fv = N.new("ShaderNodeVectorMath"); fv.operation = "SUBTRACT"
+    fv.inputs[1].default_value = (0.5, 0.5, 0.5)
+    L.new(fray.outputs["Color"], fv.inputs[0])
+    fs = N.new("ShaderNodeVectorMath"); fs.operation = "SCALE"
+    fs.inputs["Scale"].default_value = 0.0035
+    L.new(fv.outputs["Vector"], fs.inputs[0])
+    fpos = N.new("ShaderNodeVectorMath"); fpos.operation = "ADD"
+    L.new(pos.outputs["Vector"], fpos.inputs[0]); L.new(fs.outputs["Vector"], fpos.inputs[1])
     vor = N.new("ShaderNodeTexVoronoi")
-    vor.feature = "F1"
-    vor.inputs["Scale"].default_value = 225
-    vor.inputs["Randomness"].default_value = 0.9
-    L.new(pos.outputs["Vector"], vor.inputs["Vector"])
-    edge = N.new("ShaderNodeTexVoronoi")
-    edge.feature = "DISTANCE_TO_EDGE"
-    edge.inputs["Scale"].default_value = 225
-    edge.inputs["Randomness"].default_value = 0.9
-    L.new(pos.outputs["Vector"], edge.inputs["Vector"])
-    dome = math("POWER", math("MINIMUM", math("MULTIPLY", edge.outputs["Distance"], 4.0), 1.0), 0.6)
+    vor.feature = "SMOOTH_F1"
+    vor.inputs["Scale"].default_value = 150
+    vor.inputs["Smoothness"].default_value = 0.6
+    L.new(fpos.outputs["Vector"], vor.inputs["Vector"])
+    tops = math("SUBTRACT", 1.0, math("MINIMUM", math("MULTIPLY", vor.outputs["Distance"], 1.3), 1.0))
+    dome = math("MULTIPLY_ADD", squeeze.outputs["Result"], 0.6, math("MULTIPLY", tops, 0.4))
     # each fibre its own shade
     shade = N.new("ShaderNodeSeparateColor")
     L.new(vor.outputs["Color"], shade.inputs["Color"])
-    own = math("MULTIPLY_ADD", shade.outputs["Red"], 0.35, 0.65)
+    own = math("MULTIPLY_ADD", shade.outputs["Red"], 0.2, 0.8)
     # bundle-level light and dark, a few mm across
     bundle = N.new("ShaderNodeTexNoise")
     bundle.inputs["Scale"].default_value = 60
@@ -167,8 +188,9 @@ def bake(kind, name, colorspace="Non-Color", ext="png", **kw):
     print("baked", path)
 
 
-bake("NORMAL", "face-normal", ext="png", normal_space="TANGENT")
-bake("AO", "face-ao")
+if not FIBRE_ONLY:
+    bake("NORMAL", "face-normal", ext="png", normal_space="TANGENT")
+    bake("AO", "face-ao")
 # the fibre tile itself, at true scale over the face
 L.new(bw.outputs[0], emit.inputs["Color"])
 L.new(emit.outputs["Emission"], out.inputs["Surface"])
