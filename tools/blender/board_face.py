@@ -1,8 +1,13 @@
-"""BULLSEYE: bake the dartboard face in Blender from a photographed sisal texture.
+"""BULLSEYE: bake the dartboard face in Blender, its sisal made procedurally (or from a tile).
 
 Run with Blender's Python module (bpy) or Blender itself:
+    python board_face.py procedural <out-dir> [size]
     python board_face.py <sisal-tile.png> <out-dir> [size]
-    blender -b -P board_face.py -- <sisal-tile.png> <out-dir> [size]
+    blender -b -P board_face.py -- procedural <out-dir> [size]
+
+'procedural' grows the sisal in shader nodes, with no picture: each fibre end is a Voronoi
+cell about 0.45 mm across, rounded and shadowed at its rim, with its own shade; the fibres
+gather in bundles a few millimetres wide, and the bundles lean in slightly different ways.
 
 It builds the real board hardware first (board.py: wires, staples, raised numbers, on the
 regulation radii), lays a sisal face under it textured with the photographed fibre tile,
@@ -19,7 +24,7 @@ import runpy
 import sys
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
-TILE = os.path.abspath(argv[0])
+TILE = None if argv[0] == "procedural" else os.path.abspath(argv[0])
 OUT = os.path.abspath(argv[1] if len(argv) > 1 else ".")
 SIZE = int(argv[2]) if len(argv) > 2 else 2048
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -59,20 +64,76 @@ uv = N.new("ShaderNodeTexCoord")
 mapping = N.new("ShaderNodeMapping")
 rep = (BOARD_R * 200) / TILE_MM
 mapping.inputs["Scale"].default_value = (rep, rep, 1)
-img = N.new("ShaderNodeTexImage")
-img.image = bpy.data.images.load(TILE)
-img.image.colorspace_settings.name = "Non-Color"
-img.extension = "REPEAT"
-img.interpolation = "Cubic"
-bw = N.new("ShaderNodeRGBToBW")
+bw = N.new("ShaderNodeMath")  # the fibre height, 0..1
+bw.operation = "ADD"
+bw.inputs[1].default_value = 0
+if TILE:
+    img = N.new("ShaderNodeTexImage")
+    img.image = bpy.data.images.load(TILE)
+    img.image.colorspace_settings.name = "Non-Color"
+    img.extension = "REPEAT"
+    img.interpolation = "Cubic"
+    gray = N.new("ShaderNodeRGBToBW")
+    L.new(uv.outputs["UV"], mapping.inputs["Vector"])
+    L.new(mapping.outputs["Vector"], img.inputs["Vector"])
+    L.new(img.outputs["Color"], gray.inputs["Color"])
+    L.new(gray.outputs["Val"], bw.inputs[0])
+else:
+    def math(op, a, b=None, val=None):
+        m = N.new("ShaderNodeMath")
+        m.operation = op
+        for k, x in enumerate((a, b)):
+            if x is None:
+                continue
+            if isinstance(x, (int, float)):
+                m.inputs[k].default_value = x
+            else:
+                L.new(x, m.inputs[k])
+        return m.outputs[0]
+    # face square = 4.52 units across = 452 mm, so 1 mm = 0.01 units
+    tc = N.new("ShaderNodeTexCoord")
+    # bundles: low-frequency warp so neighbouring fibres lean together
+    warp = N.new("ShaderNodeTexNoise")
+    warp.inputs["Scale"].default_value = 18
+    warp.inputs["Detail"].default_value = 3
+    L.new(tc.outputs["Object"], warp.inputs["Vector"])
+    wv = N.new("ShaderNodeVectorMath"); wv.operation = "SUBTRACT"
+    wv.inputs[1].default_value = (0.5, 0.5, 0.5)
+    L.new(warp.outputs["Color"], wv.inputs[0])
+    ws = N.new("ShaderNodeVectorMath"); ws.operation = "SCALE"
+    ws.inputs["Scale"].default_value = 0.004
+    L.new(wv.outputs["Vector"], ws.inputs[0])
+    pos = N.new("ShaderNodeVectorMath"); pos.operation = "ADD"
+    L.new(tc.outputs["Object"], pos.inputs[0]); L.new(ws.outputs["Vector"], pos.inputs[1])
+    # fibre ends: Voronoi cells ~0.45 mm, rounded tops, a dark gap at each rim
+    vor = N.new("ShaderNodeTexVoronoi")
+    vor.feature = "F1"
+    vor.inputs["Scale"].default_value = 225
+    vor.inputs["Randomness"].default_value = 0.9
+    L.new(pos.outputs["Vector"], vor.inputs["Vector"])
+    edge = N.new("ShaderNodeTexVoronoi")
+    edge.feature = "DISTANCE_TO_EDGE"
+    edge.inputs["Scale"].default_value = 225
+    edge.inputs["Randomness"].default_value = 0.9
+    L.new(pos.outputs["Vector"], edge.inputs["Vector"])
+    dome = math("POWER", math("MINIMUM", math("MULTIPLY", edge.outputs["Distance"], 4.0), 1.0), 0.6)
+    # each fibre its own shade
+    shade = N.new("ShaderNodeSeparateColor")
+    L.new(vor.outputs["Color"], shade.inputs["Color"])
+    own = math("MULTIPLY_ADD", shade.outputs["Red"], 0.35, 0.65)
+    # bundle-level light and dark, a few mm across
+    bundle = N.new("ShaderNodeTexNoise")
+    bundle.inputs["Scale"].default_value = 60
+    bundle.inputs["Detail"].default_value = 2
+    L.new(tc.outputs["Object"], bundle.inputs["Vector"])
+    bnd = math("MULTIPLY_ADD", bundle.outputs["Fac"], 0.5, 0.75)
+    h = math("MULTIPLY", math("MULTIPLY", dome, own), bnd)
+    L.new(h, bw.inputs[0])
 bump = N.new("ShaderNodeBump")
 bump.inputs["Strength"].default_value = 0.8
 bump.inputs["Distance"].default_value = 0.004
 emit = N.new("ShaderNodeEmission")
-L.new(uv.outputs["UV"], mapping.inputs["Vector"])
-L.new(mapping.outputs["Vector"], img.inputs["Vector"])
-L.new(img.outputs["Color"], bw.inputs["Color"])
-L.new(bw.outputs["Val"], bump.inputs["Height"])
+L.new(bw.outputs[0], bump.inputs["Height"])
 L.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 L.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
 face.data.materials.append(mat)
@@ -109,7 +170,7 @@ def bake(kind, name, colorspace="Non-Color", ext="png", **kw):
 bake("NORMAL", "face-normal", ext="png", normal_space="TANGENT")
 bake("AO", "face-ao")
 # the fibre tile itself, at true scale over the face
-L.new(img.outputs["Color"], emit.inputs["Color"])
+L.new(bw.outputs[0], emit.inputs["Color"])
 L.new(emit.outputs["Emission"], out.inputs["Surface"])
 scene.cycles.samples = 4
 bake("EMIT", "face-fibre")
