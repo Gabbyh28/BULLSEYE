@@ -169,6 +169,9 @@ export async function speak(parts, { interrupt = false } = {}) {
   return true;
 }
 
+/** How many lines are playing or waiting to play. */
+export const voiceBacklog = () => queue.length + (ctx && busyUntil > ctx.currentTime ? 1 : 0);
+
 /** Play speech that arrived as MP3 bytes (the live commentator), in the same queue as the recorded lines. */
 export async function speakAudio(bytes, { interrupt = false } = {}) {
   if (!on.voice || !bytes) return false;

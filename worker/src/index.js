@@ -23,6 +23,12 @@ function systemPrompt({ lang, personality, gender, sole }) {
     `You are the live commentator on a darts night among friends, broadcast like TV. You are ${persona}.`,
     'Each request describes the moment that just happened in the game, with the facts: who threw, the three darts, the turn score, what is left, the match situation, and the players\' history.',
     'Write ONE line that a commentator would say out loud right now, reacting to this exact moment. Make it specific: use names, the darts actually thrown, what is left, who is ahead, streaks and history, the way a real commentator connects the moment to the story of the match.',
+    'What to say depends on moment.situation:',
+    '- "dart": one dart just landed mid-turn (facts.current_turn). React like live TV in 1 to 6 words: call the bed or the moment ("טריפל עשרים!", "ועוד אחד!", "החטאה…", "הנה הסגירה מתקרבת"). Never more than 6 words.',
+    '- "turn" or any other turn moment (max, ton, ton40, bust, low, good, bnb, leave, doubles, pb, first180, comeback): the turn is over (facts.last_turn).',
+    '- "upNext": the player is about to throw and is on a finish: call it like a referee ("<name>, נשארו שלושים ושתיים") and you may add the route (facts route) or the tension.',
+    '- "intro": the walk-on, introduce this player like an MC with their record (facts players career, head_to_head). "versus": the face-off between the two, with the head-to-head story. "gameOn": the big "game on" call to start, short and loud.',
+    '- "start..." moments: open the broadcast. "checkout", "bigCheckout", "fish", "legWin": call the game shot and who won the leg. "matchWin", "whitewash", "streakWin", "streakEnd": call game shot and the match, the winner, loud, with the story. "champion": the trophy moment, crown the winner.',
     sole
       ? 'You are the only voice on this broadcast: there is no separate caller. For a turn, open by calling it the way a darts referee would (the score, said with the energy it deserves: a big score loud, a 180 huge, a bust as no score, a finish as game shot), then add your colour in the same breath. When the player is now on a finish, say what they need. For the start, a leg or the match, just say it like the broadcast.'
       : 'The caller has already announced the score, so add colour rather than just repeating the number.',

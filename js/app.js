@@ -8,8 +8,8 @@ import { sfx, say, confetti, callout, configureFx, haptic, unlockSpeech, voiceSt
 import { load, save, flush, recordLeg, recordMatch, resetStats, exportBackup, readBackup, restoreBackup, photoKey, rivalry, cleanTheme, doublesReport, grantBadges } from './storage.js';
 import { t, setLang, getLang } from './i18n.js';
 import { call180, callTurnScore, callBust, callGameShot, callUpNext, callIntro, callVersus, callGameOn, callRivalry, callChampion, callCheck, configureCaller } from './caller.js';
-import { initVoice, configureVoice, unlockVoice, warmVoice, voiceReady, speak, speakAudio, commentTake } from './voice.js';
-import { liveOn, liveBusy, liveLine, liveConfig, setLiveConfig, liveCheck, liveVoiceError } from './live.js';
+import { initVoice, configureVoice, unlockVoice, warmVoice, voiceReady, speak, speakAudio, commentTake, voiceBacklog } from './voice.js';
+import { liveOn, liveConfig, setLiveConfig, liveCheck, liveVoiceError, liveSay, liveHooks } from './live.js';
 import { hasNameVoice } from './clips.js';
 import { playWalkOn } from './walkon.js';
 import { FLIGHTS, BARRELS, drawFlight, drawDartPreview } from './dartstyle.js';
@@ -106,6 +106,18 @@ function boot() {
   document.addEventListener('keydown', unlockSpeech, { capture: true });
   document.addEventListener('pointerdown', unlockVoice, { capture: true, passive: true, once: true });
   initVoice().then(warmVoice);
+  liveHooks({
+    backlog: voiceBacklog,
+    play: (r) => {
+      if ($('.game')) showCaption(r.text);
+      // only the natural voice: never the device's robot voice, which would also talk over it
+      if (r.audio) speakAudio(r.audio);
+      else if (!commentary.voiceWarned) {
+        commentary.voiceWarned = true;
+        toast(esc(`${t('liveVoiceFail')} ${liveVoiceError() ?? ''}`));
+      }
+    },
+  });
   window.addEventListener('beforeunload', flush);
   document.addEventListener('visibilitychange', () => document.hidden && flush());
 }
@@ -1147,6 +1159,8 @@ function onDart(dart) {
   haptic(dart.mult >= 2 ? 20 : 10);
   updateGame({ popDart: next.turn.length - 1 });
   handleEvents(events, before, next, player);
+  // live: a quick reaction to every dart (the third one is covered by the turn's line)
+  if (liveActive() && !events.includes('turn-end') && !next.winners) sayLive({ situation: 'dart', vars: { name: pinfo(player.pid).name, dart: dart.label ?? '' } }, 0);
 }
 
 /** The winning-dart sequence: the player's intro video if they have one, then the 3D throw (or the 2D fallback). */
@@ -1200,7 +1214,7 @@ function celebrate(events, after, player) {
     /* preview only */
   }
   callGameShot({ names, matchOver, checkout: has('checkout') ? record.startScore : 0, lang: getLang() });
-  setTimeout(() => commentate(finishMoment(events, after, record, winners, matchOver), { force: true }), liveOn() && prefs.commentary !== 'off' ? 300 : 2300);
+  setTimeout(() => commentate(finishMoment(events, after, record, winners, matchOver), { force: true }), liveActive() ? 300 : 2300);
   if (matchOver) setTimeout(() => pyro(3800), 350);
   state.board?.bigMoment?.('win', winners[0]?.color);
 }
@@ -1210,7 +1224,7 @@ function handleEvents(events, before, after, player) {
     const rec = after.turns.at(-1);
     let m = rec && turnMoment(rec, turnContext(before, after, rec));
     // live commentary has something fresh to say about every turn
-    const live = liveOn() && prefs.commentary !== 'off';
+    const live = liveActive();
     if (!m && rec && live) m = { situation: 'turn', vars: { name: pinfo(rec.thrower ?? rec.pid).name, n: rec.counted }, big: false };
     // live: the commentator is also the caller, so it speaks straight away
     if (m) setTimeout(() => commentate(m), live ? 150 : events.includes('180') ? 2600 : events.includes('bust') ? 1500 : 1200);
@@ -1306,7 +1320,9 @@ function announceTurn() {
   if (!L || L.winners || L.turn.length) return;
   const p = activePlayer(L);
   const require = isX01(L.mode) && p.score <= 170 && checkout(p.score, 3, L.doubleOut) ? p.score : 0;
-  callUpNext({ require, lang: getLang(), name: p.name });
+  if (liveActive()) {
+    if (require) sayLive({ situation: 'upNext', vars: { name: pinfo(p.pid).name, need: require, route: checkout(p.score, 3, L.doubleOut)?.map?.((d) => d.label ?? d).join(' ') ?? null } }, 1);
+  } else callUpNext({ require, lang: getLang(), name: p.name });
   const m = match();
   if (broadcastOn()) {
     const key = `${m.started}:${m.legNo}`;
@@ -1445,7 +1461,7 @@ function showCeremony(next, outcome) {
         confetti(300);
         pyro(4200);
       },
-      caller: () => callChampion(name, getLang()),
+      caller: () => (liveActive() ? sayLive({ situation: 'champion', vars: { name } }, 2) : callChampion(name, getLang())),
     },
     { continueLabel: t('bcContinue') },
   );
@@ -1459,27 +1475,24 @@ const commentary = { lastTurn: -9 };
 function commentate(moment, { force = false } = {}) {
   if (!moment || !prefs.commentary || prefs.commentary === 'off' || state.view !== 'game') return;
   const turnNo = (match()?.legNo ?? 0) * 1000 + (leg()?.turns.length ?? 0);
-  if (commentary.match !== match()?.started) Object.assign(commentary, { match: match()?.started, lastTurn: -9 }); // a new match starts the count again
-  const live = liveOn();
-  if (!force && !moment.big && !live && (turnNo - commentary.lastTurn < 2 || Math.random() > 0.45)) return;
-  if (live && !liveBusy()) {
+  if (commentary.match !== match()?.started) {
+    Object.assign(commentary, { match: match()?.started, lastTurn: -9 }); // a new match starts the count again
+  }
+  if (liveActive()) {
     commentary.lastTurn = turnNo;
-    const view = state.view;
-    liveLine({ lang: getLang(), personality: prefs.commentary, sole: true, moment: { situation: moment.situation, ...moment.vars }, facts: liveFacts(moment) }).then((r) => {
-      if (state.view !== view) return;
-      if (!r) return; // server slow or down: stay quiet rather than switch to another voice
-      showCaption(r.text);
-      // only the natural voice: never the device's robot voice, which would also talk over the caller
-      if (r.audio) speakAudio(r.audio);
-      else if (!commentary.voiceWarned) {
-        commentary.voiceWarned = true;
-        toast(esc(`${t('liveVoiceFail')} ${liveVoiceError() ?? ''}`));
-      }
-    });
+    sayLive(moment, moment.big || force ? 2 : 1);
     return;
   }
-  if (live) return; // still answering the last moment
+  if (!force && !moment.big && (turnNo - commentary.lastTurn < 2 || Math.random() > 0.45)) return;
   commentateRecorded(moment, turnNo);
+}
+
+/** Live commentary is on: the group's server is connected and a commentator is chosen. */
+const liveActive = () => liveOn() && !!prefs.commentary && prefs.commentary !== 'off';
+
+/** Send a moment to the live commentator (prio 0: one dart, 1: a turn, 2: a big moment). */
+function sayLive(moment, prio = 1) {
+  liveSay({ moment: { situation: moment.situation, ...(moment.vars ?? {}) }, facts: liveFacts(moment) }, { prio, lang: getLang(), personality: prefs.commentary });
 }
 
 /** The recorded commentator (or the device voice), for when there is no live server. */
@@ -1531,7 +1544,19 @@ function liveFacts(moment) {
     leg_number: m.legNo ?? 1,
     players,
   };
-  if (rec && moment.situation !== 'start' && !String(moment.situation).startsWith('start')) {
+  // a turn in progress: the darts so far and what is still needed
+  if (L.turn?.length && !L.turnDone) {
+    const p = activePlayer(L);
+    const left = 3 - L.turn.length;
+    facts.current_turn = {
+      thrower: pname(p.pid),
+      darts_so_far: L.turn.map((d) => d.label),
+      scored_so_far: L.turn.reduce((n, d) => n + (d.points ?? 0), 0),
+      darts_left: left,
+      ...(x01 ? { left_now: p.score, finish_route: p.score <= 170 ? checkout(p.score, left, L.doubleOut) : null } : {}),
+    };
+  }
+  if (moment.situation !== 'dart' && rec && moment.situation !== 'start' && !String(moment.situation).startsWith('start')) {
     facts.last_turn = {
       thrower: pname(rec.thrower ?? rec.pid),
       darts: rec.darts.map((d) => d.label),
@@ -1967,16 +1992,21 @@ async function runWalkOn() {
     hooks: {
       onPlayer: (p) => {
         sfx.crowd(0.7);
-        callIntro(p.name, lang);
+        if (liveActive()) sayLive({ situation: 'intro', vars: { name: p.name } }, 2);
+        else callIntro(p.name, lang);
       },
       onVs: (a, b) => {
         sfx.boom();
-        callVersus(a.name, b.name, lang);
-        if (rival?.played) callRivalry({ lead: rival.lead, w: rival.w, l: rival.l, lang });
+        if (liveActive()) sayLive({ situation: 'versus', vars: { name: a.name, other: b.name } }, 2);
+        else {
+          callVersus(a.name, b.name, lang);
+          if (rival?.played) callRivalry({ lead: rival.lead, w: rival.w, l: rival.l, lang });
+        }
       },
       onGameOn: () => {
         sfx.fanfare(false);
-        callGameOn(lang);
+        if (liveActive()) sayLive({ situation: 'gameOn', vars: {} }, 2);
+        else callGameOn(lang);
       },
     },
   });
