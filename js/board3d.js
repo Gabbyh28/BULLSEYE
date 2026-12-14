@@ -6,6 +6,12 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { SECTORS, R, scoreAt } from './engine.js';
 import { BOARD_SKINS } from './board.js';
 import { loadHand, poseHand, GRIP } from './hand.js';
@@ -633,6 +639,24 @@ function loadBoardModel() {
   return boardModel;
 }
 
+/* The venue panoramas (made with AI), shared by every board. */
+const venueTex = new Map();
+function venueTexture(venue) {
+  if (!venueTex.has(venue))
+    venueTex.set(
+      venue,
+      new THREE.TextureLoader()
+        .loadAsync(`assets/env/${venue}.jpg`)
+        .then((t) => {
+          t.mapping = THREE.EquirectangularReflectionMapping;
+          t.colorSpace = THREE.SRGBColorSpace;
+          return t;
+        })
+        .catch(() => null),
+    );
+  return venueTex.get(venue);
+}
+
 /* ───────────── Board3D ───────────── */
 
 export class Board3D {
@@ -659,6 +683,7 @@ export class Board3D {
     this.setSkin(this.opts.skin);
     if (this.opts.interactive) this.bindInput();
     this.observe();
+    this.setQuality(this.opts.quality ?? 'high'); // the 3D board only runs at high quality
     this.precompile();
     if (this.opts.interactive) loadHand().catch(() => {});
     this.loop = this.loop.bind(this);
@@ -691,6 +716,7 @@ export class Board3D {
     this.envTex = pmrem.fromScene(new RoomEnvironment(r), 0.04).texture;
     this.scene.environment = this.envTex;
     pmrem.dispose();
+    this.setVenue(this.opts.venue ?? 'arena');
 
     this.mobile = mobile;
     this.frameTimes = [];
@@ -743,7 +769,7 @@ export class Board3D {
     this.paintNumbers();
 
     // Spider (raised round wires)
-    this.wireMat = new THREE.MeshStandardMaterial({ color: '#f2f2f2', metalness: 1, roughness: 0.32, envMapIntensity: 0.7 });
+    this.wireMat = new THREE.MeshStandardMaterial({ color: '#f2f2f2', metalness: 1, roughness: 0.32, envMapIntensity: 0.45 });
     const spider = new THREE.Group();
     [R.bull, R.outerBull, R.trebleIn, R.trebleOut, R.doubleIn, R.doubleOut].forEach((r) => {
       const t = new THREE.Mesh(new THREE.TorusGeometry(r * U, 0.0062, 8, Math.max(48, Math.round(r * 1.2))), this.wireMat);
@@ -787,7 +813,7 @@ export class Board3D {
         s.add(m);
         old.visible = false;
       };
-      this.numberMat = new THREE.MeshStandardMaterial({ color: '#ececec', metalness: 1, roughness: 0.24, envMapIntensity: 0.8 });
+      this.numberMat = new THREE.MeshStandardMaterial({ color: '#f2f2f2', metalness: 0.85, roughness: 0.3, envMapIntensity: 0.4 });
       part('wires', this.wireMat, spider);
       const staples = g.scene.getObjectByName('staples');
       if (staples?.geometry) {
@@ -1000,7 +1026,54 @@ export class Board3D {
     };
   }
 
-  setQuality() {}
+  /** 'high' on a computer adds the camera effects (soft shadows, glow, depth of field). */
+  setQuality(q) {
+    this.quality = q;
+    const want = q !== 'low' && !this.mobile;
+    if (want && !this.composer) this.initPost();
+    if (this.composer) this.composer.enabled = want;
+  }
+
+  initPost() {
+    const r = this.renderer;
+    const size = this.size || 1024;
+    const c = new EffectComposer(r);
+    c.addPass(new RenderPass(this.scene, this.camera));
+    // soft contact shadows between the wires, the darts and the board
+    const ao = new GTAOPass(this.scene, this.camera, size, size);
+    ao.output = GTAOPass.OUTPUT.Default;
+    ao.blendIntensity = 0.75;
+    ao.updateGtaoMaterial({ radius: 0.18, distanceExponent: 1.4, thickness: 1, scale: 1, samples: 12, distanceFallOff: 1 });
+    ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+    c.addPass(ao);
+    // a gentle glow on the brightest lights and highlights
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(size, size), 0.18, 0.45, 0.97);
+    c.addPass(this.bloom);
+    // depth of field, only in the cinematic shots
+    this.bokeh = new BokehPass(this.scene, this.camera, { focus: 6, aperture: 0.0035, maxblur: 0.008 });
+    this.bokeh.enabled = false;
+    c.addPass(this.bokeh);
+    c.addPass(new OutputPass());
+    this.composer = c;
+    this.composer.enabled = true;
+    this.resize();
+  }
+
+  /** The venue around the board: its panorama lights and reflects in the metal. */
+  setVenue(venue) {
+    if (!['arena', 'pub', 'basement'].includes(venue)) venue = 'arena';
+    this.venue = venue;
+    venueTexture(venue).then((tex) => {
+      if (!tex || this.dead || this.venue !== venue) return;
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const env = pmrem.fromEquirectangular(tex).texture;
+      pmrem.dispose();
+      if (this.venueEnv) this.venueEnv.dispose();
+      this.venueEnv = env;
+      this.scene.environment = env;
+      this.shadowDirty = true;
+    });
+  }
 
   /* ── sizing & loop ── */
   observe() {
@@ -1018,6 +1091,10 @@ export class Board3D {
     this.size = size;
     this.renderer.setPixelRatio(this.pr);
     this.renderer.setSize(size, size, false);
+    if (this.composer) {
+      this.composer.setPixelRatio(this.pr);
+      this.composer.setSize(size, size);
+    }
     this.shadowDirty = true;
     this.canvas.style.width = `${OVERSCAN * 100}%`;
     this.canvas.style.height = `${OVERSCAN * 100}%`;
@@ -1156,7 +1233,13 @@ export class Board3D {
     }
     this.wasAnimating = animating;
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.composer?.enabled) {
+      // depth of field follows the cinematic camera's subject
+      const cine = this.cine;
+      this.bokeh.enabled = !!cine;
+      if (cine) this.bokeh.uniforms.focus.value = this.camera.position.distanceTo(cine.look);
+      this.composer.render();
+    } else this.renderer.render(this.scene, this.camera);
     this.adaptResolution(raw);
   }
 
@@ -2222,6 +2305,8 @@ export class Board3D {
       });
     });
     this.envTex?.dispose();
+    this.venueEnv?.dispose();
+    this.composer?.dispose?.();
     this.renderer.dispose();
     this.renderer.forceContextLoss?.();
     this.canvas.remove();
