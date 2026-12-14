@@ -12,7 +12,7 @@ import { initVoice, configureVoice, unlockVoice, warmVoice, voiceReady, speak, s
 import { liveOn, liveConfig, setLiveConfig, liveCheck, liveVoiceError, liveSay, liveHooks } from './live.js';
 import { hasNameVoice } from './clips.js';
 import { playWalkOn } from './walkon.js';
-import { FLIGHTS, BARRELS, FLIGHT_SHAPES, SHAFTS, SHAFT_MATS, FLIGHT_ART, drawFlight, drawDartPreview, drawShapeChip, dartStyle } from './dartstyle.js';
+import { FLIGHTS, BARRELS, BARREL_SHAPES, FLIGHT_SHAPES, SHAFTS, SHAFT_MATS, FLIGHT_ART, drawFlight, drawDartPreview, drawShapeChip, dartStyle } from './dartstyle.js';
 import { PRESETS, WALLS, installTheme, expandTheme } from './themes.js';
 import { BADGES, badgeById, earnedBadges } from './achievements.js';
 import { createLeague, applyResult, leagueTable, playerOfMonth, fixturesLeft, seasonDone } from './league.js';
@@ -898,6 +898,7 @@ function openDartCustomiser(p) {
       ${group(t('shaftMaterial'), 'shaftMat', SHAFT_MATS.map((k) => pill('shaftMat', k, t('sm_' + k))).join(''))}
       ${group(t('shaftColor'), 'shaftColor', swatches.map((c) => `<button class="dc-opt sw ${c ? '' : 'auto'}" role="radio" data-k="shaftColor" data-v="${c}" style="--c:${c || p.color}" title="${c || t('matchFlight')}" aria-label="${c || t('matchFlight')}"></button>`).join(''))}
       ${group(t('barrel'), 'barrel', Object.entries(BARRELS).map(([k, b]) => `<button class="dc-opt br" role="radio" data-k="barrel" data-v="${k}"><i style="--b0:${b.css[0]};--b1:${b.css[1]};--b2:${b.css[2]}"></i><small>${t('br_' + k)}</small></button>`).join(''))}
+      ${group(t('barrelShape'), 'barrelShape', BARREL_SHAPES.map((k) => pill('barrelShape', k, t('bs_' + k))).join(''))}
       <div class="result-actions"><button class="btn primary" data-dc="done">${t('done')}</button></div>
     </div>`, {
     onClick: (e) => {

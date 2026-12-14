@@ -18,6 +18,8 @@ export const FLIGHT_SHAPES = {
 /** Shaft lengths in model units (the barrel ends at 0.83), and shaft materials. */
 export const SHAFTS = { short: 0.3, medium: 0.42, long: 0.54 };
 export const SHAFT_MATS = ['aluminium', 'nylon', 'carbon'];
+/** Barrel shapes (modelled in Blender: tools/blender/dart.py). */
+export const BARREL_SHAPES = ['straight', 'torpedo', 'scallop'];
 /** Flight artwork designed with AI (assets/flights/<id>.jpg). */
 export const FLIGHT_ART = ['lion', 'tiger', 'galaxy', 'dragon', 'lightning', 'phoenix', 'carbon', 'wave', 'skull', 'deco', 'eagle', 'synth'];
 
@@ -30,6 +32,7 @@ export function dartStyle(s = {}) {
     shape: FLIGHT_SHAPES[s.shape] ? s.shape : 'standard',
     color: /^#[0-9a-f]{6}$/i.test(s.color ?? '') ? s.color : '',
     barrel: BARRELS[s.barrel] ? s.barrel : 'silver',
+    barrelShape: BARREL_SHAPES.includes(s.barrelShape) ? s.barrelShape : 'straight',
     shaft: SHAFTS[s.shaft] ? s.shaft : 'medium',
     shaftMat: SHAFT_MATS.includes(s.shaftMat) ? s.shaftMat : 'aluminium',
     shaftColor: /^#[0-9a-f]{6}$/i.test(s.shaftColor ?? '') ? s.shaftColor : '',

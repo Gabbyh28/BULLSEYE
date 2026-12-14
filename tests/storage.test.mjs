@@ -166,10 +166,10 @@ test('backups carry dart styles and the custom arena, cleaned', () => {
     },
   };
   const { data } = readBackup(JSON.stringify(evil));
-  const base = { shape: 'standard', shaft: 'medium', shaftMat: 'aluminium', shaftColor: '' };
+  const base = { shape: 'standard', shaft: 'medium', shaftMat: 'aluminium', shaftColor: '', barrelShape: 'straight' };
   assert.deepEqual(data.darts.gabby, { ...base, flight: 'flame', barrel: 'gold', color: '#ff0000' });
   assert.deepEqual(data.darts.x, { ...base, flight: 'classic', barrel: 'silver', color: '' });
-  assert.deepEqual(data.darts.y, { flight: 'photo', photo: 'data:image/jpeg;base64,QUJD', shape: 'kite', shaft: 'long', shaftMat: 'carbon', shaftColor: '#00ff00', barrel: 'silver', color: '' });
+  assert.deepEqual(data.darts.y, { flight: 'photo', photo: 'data:image/jpeg;base64,QUJD', shape: 'kite', shaft: 'long', shaftMat: 'carbon', shaftColor: '#00ff00', barrel: 'silver', barrelShape: 'straight', color: '' });
   assert.equal(data.darts.z.flight, 'art:lion');
   assert.equal(data.prefs.theme, 'custom');
   assert.equal(data.prefs.customTheme.accent, '#f5c46b', 'bad colour replaced');

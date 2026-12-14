@@ -5,6 +5,7 @@
 // shadows re-rendered only while darts move, adaptive resolution. Same API as the SVG Board.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { SECTORS, R, scoreAt } from './engine.js';
 import { BOARD_SKINS } from './board.js';
 import { loadHand, poseHand, GRIP } from './hand.js';
@@ -503,6 +504,13 @@ function shaftMaterial(mat, color) {
   return m;
 }
 
+/* The dart's metal parts modelled in Blender (tools/blender/dart.py); darts built before the file arrives use the simpler ones. */
+const DART_PARTS = {};
+new GLTFLoader()
+  .loadAsync('assets/models/dart.glb')
+  .then((g) => g.scene.traverse((o) => o.isMesh && (DART_PARTS[o.name] = o.geometry)))
+  .catch(() => {});
+
 /** A dart in the player's colour; style from the customiser (see dartStyle). */
 function buildDart(color, style) {
   const st = dartStyle(style ?? {});
@@ -537,10 +545,10 @@ function buildDart(color, style) {
   }
   const len = SHAFTS[st.shaft];
   const g = new THREE.Group();
-  g.add(new THREE.Mesh(S.point, S.steel));
-  g.add(new THREE.Mesh(S.barrel, barrelCache.get(bk)));
+  g.add(new THREE.Mesh(DART_PARTS.point ?? S.point, S.steel));
+  g.add(new THREE.Mesh(DART_PARTS[`barrel_${st.barrelShape}`] ?? S.barrel, barrelCache.get(bk)));
   g.add(new THREE.Mesh(shaftGeo(len), shaftMaterial(st.shaftMat, st.shaftColor || shade(fc, -70))));
-  g.add(new THREE.Mesh(S.collar, S.collarMat));
+  g.add(new THREE.Mesh(DART_PARTS.collar ?? S.collar, S.collarMat));
   const flights = new THREE.Group();
   // the flights sit on the back of the shaft
   flights.position.y = 0.83 + len - 0.15;
@@ -556,6 +564,17 @@ function buildDart(color, style) {
     if (o.isMesh) o.castShadow = true;
   });
   return g;
+}
+
+/*
+ * The board hardware modelled in Blender (tools/blender/board.py): the round-wire spider,
+ * raised metal numbers and the surround. The board draws its own simpler versions first
+ * and swaps these in when the file has loaded.
+ */
+let boardModel = null;
+function loadBoardModel() {
+  boardModel ??= new GLTFLoader().loadAsync('assets/models/board.glb').catch(() => null);
+  return boardModel;
 }
 
 /* ───────────── Board3D ───────────── */
@@ -699,6 +718,24 @@ export class Board3D {
     surround.receiveShadow = true;
     surround.castShadow = true;
     s.add(surround);
+
+    // the Blender model, when it arrives
+    loadBoardModel().then((g) => {
+      if (!g || this.dead) return;
+      const part = (name, mat, old, shadow = true) => {
+        const src = g.scene.getObjectByName(name);
+        if (!src?.geometry) return;
+        const m = new THREE.Mesh(src.geometry.clone(), mat);
+        m.castShadow = shadow;
+        m.receiveShadow = true;
+        s.add(m);
+        old.visible = false;
+      };
+      this.numberMat = new THREE.MeshStandardMaterial({ color: '#ececec', metalness: 1, roughness: 0.24, envMapIntensity: 0.8 });
+      part('wires', this.wireMat, spider);
+      part('numbers', this.numberMat, nums);
+      part('surround', this.surroundMat, surround, false);
+    });
 
     this.ledTex = canvasTex(512, 4, () => {}, { repeat: true });
     this.ledMat = new THREE.MeshStandardMaterial({ color: '#000', emissive: '#fff', emissiveMap: this.ledTex, emissiveIntensity: 2.5 });
