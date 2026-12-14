@@ -4,6 +4,13 @@
 import { say } from './fx.js';
 import { voiceReady, speak, take, hasLine } from './voice.js';
 import { hasNameVoice } from './clips.js';
+import { liveOn } from './live.js';
+
+// With live commentary on, the live voice is the only voice: it calls the scores too,
+// so the game's own caller stays quiet (except the settings' voice test).
+let commentaryOn = true;
+export const configureCaller = ({ commentary }) => (commentaryOn = !!commentary && commentary !== 'off');
+const liveTakesOver = () => commentaryOn && liveOn();
 
 const SLANG = {
   en: { 26: 'Twenty-six. Bed and breakfast!', 45: 'Forty-five. Bag of nuts!', 3: 'Three. Ouch.' },
@@ -19,12 +26,14 @@ const named = (name, kind = 'a') => (name && hasNameVoice(name) ? [{ name, kind 
 
 /** The maximum: one natural, emphatic line. */
 export function call180(lang) {
+  if (liveTakesOver()) return;
   if (rec(lang)) return void speak([take('max')], { interrupt: true });
   say(isHe(lang) ? 'מאה ושמונים!' : 'One hundred and eighty!', { interrupt: true, rate: 0.92 });
 }
 
 /** A finished turn in X01: the score, with a little colour on the famous ones. */
 export function callTurnScore(points, lang) {
+  if (liveTakesOver()) return;
   if (points === 180) return call180(lang);
   if (rec(lang)) {
     const k = points === 0 ? take('noScore') : points === 26 ? 'bnb.0' : points === 45 ? 'nuts.0' : `n${points}`;
@@ -37,12 +46,14 @@ export function callTurnScore(points, lang) {
 }
 
 export function callBust(lang) {
+  if (liveTakesOver()) return;
   if (rec(lang)) return void speak([take('noScore')], { interrupt: true });
   say(isHe(lang) ? 'אין ניקוד' : 'No score', { interrupt: true });
 }
 
 /** Leg or match won; on a 170 checkout, the big fish. */
 export function callGameShot({ names, matchOver, checkout, lang }) {
+  if (liveTakesOver()) return;
   const he = isHe(lang);
   if (rec(lang)) {
     if (checkout === 170) speak(['fish.0'], { interrupt: true });
@@ -56,6 +67,7 @@ export function callGameShot({ names, matchOver, checkout, lang }) {
 
 /** Turn start: only when a finish is on, like a TV referee ("Gabby, you require 32"). */
 export function callUpNext({ require, lang, name }) {
+  if (liveTakesOver()) return;
   if (!require) return;
   if (rec(lang) && hasLine(`r${require}`)) return void speak([...named(name, 'b'), `r${require}`]);
   say(isHe(lang) ? `נשארו ${require}` : `You require ${require}`);
@@ -63,17 +75,20 @@ export function callUpNext({ require, lang, name }) {
 
 /** Player introduction for the start of a match. */
 export function callGameOn(lang) {
+  if (liveTakesOver()) return;
   if (rec(lang)) return void speak([take('gameOn')]);
   say(isHe(lang) ? 'המשחק מתחיל!' : 'Game on!', { rate: 0.95 });
 }
 
 /** Walk-on: "Introducing... Gabby!" as one natural sentence. */
 export function callIntro(name, lang) {
+  if (liveTakesOver()) return;
   if (rec(lang)) return void speak(hasNameVoice(name) ? ['introLead.0', { name, kind: 'a' }] : ['introAny.0'], { interrupt: true });
   say(isHe(lang) ? `ועכשיו, ${name}!` : `Introducing, ${name}!`, { interrupt: true, rate: 0.95 });
 }
 
 export function callVersus(a, b, lang) {
+  if (liveTakesOver()) return;
   if (rec(lang)) {
     if (hasNameVoice(a) && hasNameVoice(b)) speak([{ name: a, kind: 'a' }, 'versus.0', { name: b, kind: 'a' }], { interrupt: true });
     return;
@@ -83,6 +98,7 @@ export function callVersus(a, b, lang) {
 
 /** The face-off record: "Gabby leads 7 to 4" / all square. */
 export function callRivalry({ lead, w, l, lang }) {
+  if (liveTakesOver()) return;
   const he = isHe(lang);
   if (rec(lang)) return void speak(lead ? [...named(lead, 'b'), 'leads.0'] : ['even.0']);
   if (!lead) say(he ? `שוויון, ${w} מול ${l}` : `All square, ${w} games each`, { rate: 0.95 });
@@ -91,6 +107,7 @@ export function callRivalry({ lead, w, l, lang }) {
 
 /** The trophy ceremony: "Ladies and gentlemen, the cup goes to… Gabby!" */
 export function callChampion(name, lang) {
+  if (liveTakesOver()) return;
   if (rec(lang)) return void speak(hasNameVoice(name) ? ['champLead.0', { name, kind: 'a' }] : ['champAny.0'], { interrupt: true });
   say(isHe(lang) ? `גבירותיי ורבותיי, הגביע הולך ${heTo(name)}!` : `Ladies and gentlemen, your champion, ${name}!`, { interrupt: true, rate: 0.95 });
 }

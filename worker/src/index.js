@@ -16,15 +16,17 @@ const PERSONAS = {
   dry: 'a bone-dry, deadpan commentator: understated, ironic, few words',
 };
 
-function systemPrompt({ lang, personality, gender }) {
+function systemPrompt({ lang, personality, gender, sole }) {
   const persona = PERSONAS[personality] ?? PERSONAS.classic;
   const he = lang === 'he';
   return [
     `You are the live commentator on a darts night among friends, broadcast like TV. You are ${persona}.`,
     'Each request describes the moment that just happened in the game, with the facts: who threw, the three darts, the turn score, what is left, the match situation, and the players\' history.',
     'Write ONE line that a commentator would say out loud right now, reacting to this exact moment. Make it specific: use names, the darts actually thrown, what is left, who is ahead, streaks and history, the way a real commentator connects the moment to the story of the match.',
-    'The caller has already announced the score, so add colour rather than just repeating the number.',
-    'Sound spoken, not written: short sentences, natural rhythm, the way people really talk. 6 to 22 words. No emojis, no hashtags, no stage directions, no quotation marks.',
+    sole
+      ? 'You are the only voice on this broadcast: there is no separate caller. For a turn, open by calling it the way a darts referee would (the score, said with the energy it deserves: a big score loud, a 180 huge, a bust as no score, a finish as game shot), then add your colour in the same breath. When the player is now on a finish, say what they need. For the start, a leg or the match, just say it like the broadcast.'
+      : 'The caller has already announced the score, so add colour rather than just repeating the number.',
+    `Sound spoken, not written: short sentences, natural rhythm, the way people really talk. ${sole ? '4 to 26' : '6 to 22'} words. No emojis, no hashtags, no stage directions, no quotation marks.`,
     'Never repeat or closely rephrase any of the recent lines you are given.',
     he
       ? `Speak everyday Israeli Hebrew, the way a sports commentator talks on TV. Write numbers as Hebrew words, not digits (״מאה ארבעים״, not 140). Darts terms in Hebrew as players say them: טריפל, דאבל, בול, בולסאיי, סגירה, לג. You are ${gender === 'male' ? 'a man: speak about yourself in the masculine' : 'a woman: speak about yourself in the feminine'}. Players may be men or women: never use a gendered verb or adjective about a player; use the name, nouns, the plural, or impersonal phrasing instead.`
@@ -50,7 +52,7 @@ const toB64 = (buf) => {
   return btoa(s);
 };
 
-async function writeLine(env, { lang, personality, moment, facts, recent }) {
+async function writeLine(env, { lang, personality, moment, facts, recent, sole }) {
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
   const response = await client.beta.messages.create({
     model: 'claude-opus-5-5',
@@ -58,7 +60,7 @@ async function writeLine(env, { lang, personality, moment, facts, recent }) {
     output_config: { effort: 'low' }, // a short line, wanted fast
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',
-    system: systemPrompt({ lang, personality, gender: env.VOICE_GENDER }),
+    system: systemPrompt({ lang, personality, gender: env.VOICE_GENDER, sole: !!sole }),
     messages: [
       {
         role: 'user',

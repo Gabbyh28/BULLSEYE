@@ -52,7 +52,7 @@ export async function liveCheck(url, token) {
  * A fresh line for this moment: { text, audio: Uint8Array | null } or null (not set up,
  * busy with the last one, or no answer in time).
  */
-export async function liveLine({ lang, personality, moment, facts }, { timeout = 9000 } = {}) {
+export async function liveLine({ lang, personality, moment, facts, sole = false }, { timeout = 9000 } = {}) {
   const c = liveConfig();
   if (!c || busy) return null;
   busy = true;
@@ -62,7 +62,7 @@ export async function liveLine({ lang, personality, moment, facts }, { timeout =
     const r = await fetch(`${c.url}/line`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${c.token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lang, personality, moment, facts, recent: recent.slice(-8) }),
+      body: JSON.stringify({ lang, personality, moment, facts, sole, recent: recent.slice(-8) }),
       signal: ctl.signal,
     });
     if (!r.ok) return null;

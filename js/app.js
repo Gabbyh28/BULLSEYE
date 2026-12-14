@@ -7,7 +7,7 @@ import { Board, BOARD_SKINS } from './board.js';
 import { sfx, say, confetti, callout, configureFx, haptic, unlockSpeech, voiceStatus, voiceChoices, loadClip, winnerBanner, pyro } from './fx.js';
 import { load, save, flush, recordLeg, recordMatch, resetStats, exportBackup, readBackup, restoreBackup, photoKey, rivalry, cleanTheme, doublesReport, grantBadges } from './storage.js';
 import { t, setLang, getLang } from './i18n.js';
-import { call180, callTurnScore, callBust, callGameShot, callUpNext, callIntro, callVersus, callGameOn, callRivalry, callChampion, callCheck } from './caller.js';
+import { call180, callTurnScore, callBust, callGameShot, callUpNext, callIntro, callVersus, callGameOn, callRivalry, callChampion, callCheck, configureCaller } from './caller.js';
 import { initVoice, configureVoice, unlockVoice, warmVoice, voiceReady, speak, speakAudio, commentTake } from './voice.js';
 import { liveOn, liveBusy, liveLine, liveConfig, setLiveConfig, liveCheck, liveVoiceError } from './live.js';
 import { hasNameVoice } from './clips.js';
@@ -127,6 +127,7 @@ function applyPrefs() {
   root.dataset.quality = prefs.quality;
   configureFx({ sound: prefs.sound, voice: prefs.voice, lang: prefs.lang, voiceName: prefs.voiceName?.[prefs.lang] ?? '' });
   configureVoice({ voice: prefs.voice, lang: prefs.lang });
+  configureCaller({ commentary: prefs.commentary });
   warmVoice();
   const meta = $('meta[name="theme-color"]');
   if (meta) meta.content = getComputedStyle(root).getPropertyValue('--bg').trim() || '#070a12';
@@ -1199,7 +1200,7 @@ function celebrate(events, after, player) {
     /* preview only */
   }
   callGameShot({ names, matchOver, checkout: has('checkout') ? record.startScore : 0, lang: getLang() });
-  setTimeout(() => commentate(finishMoment(events, after, record, winners, matchOver), { force: true }), 2300);
+  setTimeout(() => commentate(finishMoment(events, after, record, winners, matchOver), { force: true }), liveOn() && prefs.commentary !== 'off' ? 300 : 2300);
   if (matchOver) setTimeout(() => pyro(3800), 350);
   state.board?.bigMoment?.('win', winners[0]?.color);
 }
@@ -1209,8 +1210,10 @@ function handleEvents(events, before, after, player) {
     const rec = after.turns.at(-1);
     let m = rec && turnMoment(rec, turnContext(before, after, rec));
     // live commentary has something fresh to say about every turn
-    if (!m && rec && liveOn() && prefs.commentary !== 'off') m = { situation: 'turn', vars: { name: pinfo(rec.thrower ?? rec.pid).name }, big: false };
-    if (m) setTimeout(() => commentate(m), events.includes('180') ? 2600 : events.includes('bust') ? 1500 : 1200);
+    const live = liveOn() && prefs.commentary !== 'off';
+    if (!m && rec && live) m = { situation: 'turn', vars: { name: pinfo(rec.thrower ?? rec.pid).name, n: rec.counted }, big: false };
+    // live: the commentator is also the caller, so it speaks straight away
+    if (m) setTimeout(() => commentate(m), live ? 150 : events.includes('180') ? 2600 : events.includes('bust') ? 1500 : 1200);
   }
   const host = $('#callouts');
   const name = pinfo(player.pid).name;
@@ -1462,9 +1465,9 @@ function commentate(moment, { force = false } = {}) {
   if (live && !liveBusy()) {
     commentary.lastTurn = turnNo;
     const view = state.view;
-    liveLine({ lang: getLang(), personality: prefs.commentary, moment: { situation: moment.situation, ...moment.vars }, facts: liveFacts(moment) }).then((r) => {
+    liveLine({ lang: getLang(), personality: prefs.commentary, sole: true, moment: { situation: moment.situation, ...moment.vars }, facts: liveFacts(moment) }).then((r) => {
       if (state.view !== view) return;
-      if (!r) return commentateRecorded(moment, turnNo); // server slow or down: the recorded lines
+      if (!r) return; // server slow or down: stay quiet rather than switch to another voice
       showCaption(r.text);
       // only the natural voice: never the device's robot voice, which would also talk over the caller
       if (r.audio) speakAudio(r.audio);
@@ -3458,6 +3461,7 @@ function openSettings() {
     if (e.target.dataset.prefSelect) {
       prefs[e.target.dataset.prefSelect] = e.target.value;
       save();
+      configureCaller({ commentary: prefs.commentary });
       if (e.target.value !== 'off') {
         const rec = getLang() === 'he' && voiceReady() && commentTake(e.target.value, 'start');
         if (rec) speak([rec.key], { interrupt: true });
