@@ -12,7 +12,7 @@ import { initVoice, configureVoice, unlockVoice, warmVoice, voiceReady, speak, s
 import { liveOn, liveConfig, setLiveConfig, liveCheck, liveVoiceError, liveSay, liveHooks } from './live.js';
 import { hasNameVoice } from './clips.js';
 import { playWalkOn } from './walkon.js';
-import { FLIGHTS, BARRELS, drawFlight, drawDartPreview } from './dartstyle.js';
+import { FLIGHTS, BARRELS, FLIGHT_SHAPES, SHAFTS, SHAFT_MATS, FLIGHT_ART, drawFlight, drawDartPreview, drawShapeChip, dartStyle } from './dartstyle.js';
 import { PRESETS, WALLS, installTheme, expandTheme } from './themes.js';
 import { BADGES, badgeById, earnedBadges } from './achievements.js';
 import { createLeague, applyResult, leagueTable, playerOfMonth, fixturesLeft, seasonDone } from './league.js';
@@ -854,36 +854,50 @@ function toastNote(text) {
 function openDartCustomiser(p) {
   const key = photoKey(p.name);
   data.darts ??= {};
-  const cur = { flight: 'classic', barrel: 'silver', color: '', ...(data.darts[key] ?? {}) };
+  const cur = dartStyle(data.darts[key] ?? {});
   const swatches = ['', ...COLORS, '#ffffff', '#16171b'];
-  const paintChips = () =>
+  const flightCol = () => cur.color || p.color;
+  const paintChips = () => {
     $$('canvas[data-fl]').forEach((cv) => {
       const ctx = cv.getContext('2d');
       ctx.clearRect(0, 0, cv.width, cv.height);
-      drawFlight(ctx, cv.width, cv.height, cur.color || p.color, cv.dataset.fl);
+      drawFlight(ctx, cv.width, cv.height, flightCol(), cv.dataset.fl);
     });
+    $$('canvas[data-shape]').forEach((cv) => drawShapeChip(cv, cv.dataset.shape, flightCol()));
+  };
   const draw = () => {
     const cv = $('.dc-preview canvas');
-    if (cv) drawDartPreview(cv, { ...cur, color: cur.color || p.color });
+    if (cv) drawDartPreview(cv, { ...cur, color: flightCol() });
     $$('.dc-opt').forEach((b) => {
-      const on = cur[b.dataset.k] === b.dataset.v;
+      const on = String(cur[b.dataset.k] ?? '') === b.dataset.v;
       b.classList.toggle('on', on);
       b.setAttribute('aria-checked', on);
     });
   };
+  const store = () => {
+    data.darts[key] = { ...cur };
+    try {
+      save();
+    } catch {
+      /* a very large photo may not fit; the style still applies this visit */
+    }
+  };
+  const group = (title, k, items) => `<div class="dc-group"><h4>${title}</h4><div class="dc-row" role="radiogroup" aria-label="${title}">${items}</div></div>`;
+  const pill = (k, v, label) => `<button class="dc-opt pill" role="radio" data-k="${k}" data-v="${v}">${label}</button>`;
   openModal(`
     <div class="dart-custom">
       <h2>${t('dartsFor', { name: esc(p.name.trim()) })}</h2>
       <div class="dc-preview" style="--pc:${p.color}"><canvas aria-hidden="true"></canvas></div>
-      <div class="dc-group"><h4>${t('flight')}</h4><div class="dc-row" role="radiogroup" aria-label="${t('flight')}">
-        ${FLIGHTS.map((f) => `<button class="dc-opt fl" role="radio" data-k="flight" data-v="${f}"><canvas data-fl="${f}" width="48" height="64" aria-hidden="true"></canvas><small>${t('fl_' + f)}</small></button>`).join('')}
-      </div></div>
-      <div class="dc-group"><h4>${t('flightColor')}</h4><div class="dc-row swatches" role="radiogroup" aria-label="${t('flightColor')}">
-        ${swatches.map((c) => `<button class="dc-opt sw ${c ? '' : 'auto'}" role="radio" data-k="color" data-v="${c}" style="--c:${c || p.color}" title="${c || t('playerColour')}" aria-label="${c || t('playerColour')}"></button>`).join('')}
-      </div></div>
-      <div class="dc-group"><h4>${t('barrel')}</h4><div class="dc-row" role="radiogroup" aria-label="${t('barrel')}">
-        ${Object.entries(BARRELS).map(([k, b]) => `<button class="dc-opt br" role="radio" data-k="barrel" data-v="${k}"><i style="--b0:${b.css[0]};--b1:${b.css[1]};--b2:${b.css[2]}"></i><small>${t('br_' + k)}</small></button>`).join('')}
-      </div></div>
+      ${group(t('flight'), 'flight', FLIGHTS.map((f) => `<button class="dc-opt fl" role="radio" data-k="flight" data-v="${f}"><canvas data-fl="${f}" width="48" height="64" aria-hidden="true"></canvas><small>${t('fl_' + f)}</small></button>`).join(''))}
+      ${group(t('flightArt'), 'flight', FLIGHT_ART.map((a) => `<button class="dc-opt fl art" role="radio" data-k="flight" data-v="art:${a}" title="${t('art_' + a)}"><img src="assets/flights/${a}.jpg" alt="" loading="lazy" width="48" height="64"><small>${t('art_' + a)}</small></button>`).join('') +
+        `<button class="dc-opt fl photo" role="radio" data-k="flight" data-v="photo" ${cur.photo ? '' : 'disabled'}>${cur.photo ? `<img src="${cur.photo}" alt="" width="48" height="64">` : `<span class="ph">${icon('camera')}</span>`}<small>${t('flightPhoto')}</small></button>
+         <label class="dc-opt fl upload"><input type="file" accept="image/*" hidden data-dc="photo"><span class="ph">＋</span><small>${t('flightUpload')}</small></label>`)}
+      ${group(t('flightShape'), 'shape', Object.keys(FLIGHT_SHAPES).map((sh) => `<button class="dc-opt fl" role="radio" data-k="shape" data-v="${sh}"><canvas data-shape="${sh}" width="48" height="64" aria-hidden="true"></canvas><small>${t('sh_' + sh)}</small></button>`).join(''))}
+      ${group(t('flightColor'), 'color', swatches.map((c) => `<button class="dc-opt sw ${c ? '' : 'auto'}" role="radio" data-k="color" data-v="${c}" style="--c:${c || p.color}" title="${c || t('playerColour')}" aria-label="${c || t('playerColour')}"></button>`).join(''))}
+      ${group(t('shaftLength'), 'shaft', Object.keys(SHAFTS).map((k) => pill('shaft', k, t('sl_' + k))).join(''))}
+      ${group(t('shaftMaterial'), 'shaftMat', SHAFT_MATS.map((k) => pill('shaftMat', k, t('sm_' + k))).join(''))}
+      ${group(t('shaftColor'), 'shaftColor', swatches.map((c) => `<button class="dc-opt sw ${c ? '' : 'auto'}" role="radio" data-k="shaftColor" data-v="${c}" style="--c:${c || p.color}" title="${c || t('matchFlight')}" aria-label="${c || t('matchFlight')}"></button>`).join(''))}
+      ${group(t('barrel'), 'barrel', Object.entries(BARRELS).map(([k, b]) => `<button class="dc-opt br" role="radio" data-k="barrel" data-v="${k}"><i style="--b0:${b.css[0]};--b1:${b.css[1]};--b2:${b.css[2]}"></i><small>${t('br_' + k)}</small></button>`).join(''))}
       <div class="result-actions"><button class="btn primary" data-dc="done">${t('done')}</button></div>
     </div>`, {
     onClick: (e) => {
@@ -892,15 +906,39 @@ function openDartCustomiser(p) {
       if (b.dataset.dc === 'done') return closeModal();
       if (!b.dataset.k) return;
       cur[b.dataset.k] = b.dataset.v;
-      data.darts[key] = { ...cur };
-      save();
+      store();
       sfx.tick();
       if (b.dataset.k === 'color') paintChips();
       draw();
     },
   });
+  // a photo of your own on the flight: cropped to the flight and kept small
+  $('[data-dc="photo"]').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      cur.photo = await flightPhoto(file);
+      cur.flight = 'photo';
+      store();
+      closeModal();
+      openDartCustomiser(p);
+    } catch {
+      toastNote(t('flightPhotoFail'));
+    }
+  });
   paintChips();
   requestAnimationFrame(draw);
+}
+
+/** A picture for a flight: cropped to its 1:2 shape, 256×512, as a small JPEG. */
+async function flightPhoto(file) {
+  const bmp = await createImageBitmap(file);
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 512;
+  const k = Math.max(256 / bmp.width, 512 / bmp.height);
+  c.getContext('2d').drawImage(bmp, (256 - bmp.width * k) / 2, (512 - bmp.height * k) / 2, bmp.width * k, bmp.height * k);
+  return c.toDataURL('image/jpeg', 0.82);
 }
 
 function moveRoster(from, to) {

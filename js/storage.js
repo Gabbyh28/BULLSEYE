@@ -1,6 +1,7 @@
 // BULLSEYE — local persistence and player statistics.
 import { isX01 } from './engine.js';
 import { BADGE_IDS } from './achievements.js';
+import { dartStyle } from './dartstyle.js';
 
 const KEY = 'bullseye:v1';
 
@@ -302,11 +303,9 @@ export function readBackup(text) {
   const darts = {};
   for (const [k, v] of Object.entries(src.darts ?? {})) {
     if (!v || typeof v !== 'object') continue;
-    darts[photoKey(str(k, 24))] = {
-      flight: ['classic', 'solid', 'stripes', 'checker', 'star', 'flame'].includes(v.flight) ? v.flight : 'classic',
-      barrel: ['silver', 'black', 'gold'].includes(v.barrel) ? v.barrel : 'silver',
-      color: /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : '',
-    };
+    const photo = typeof v.photo === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v.photo) && v.photo.length < 400000 ? v.photo : null;
+    darts[photoKey(str(k, 24))] = { ...dartStyle({ ...v, photo }), ...(photo && v.flight === 'photo' ? { photo } : {}) };
+    if (darts[photoKey(str(k, 24))].photo == null) delete darts[photoKey(str(k, 24))].photo;
   }
   prefs.customTheme = cleanTheme(src.prefs?.customTheme);
   if (prefs.theme === 'custom' && !prefs.customTheme) prefs.theme = 'championship';

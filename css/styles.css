@@ -1956,6 +1956,13 @@ html.in-game.tv .view-game { height: 100dvh; }
 .dc-opt.sw.auto { background: conic-gradient(var(--c) 0 50%, transparent 0), var(--surface-2); }
 .dc-opt.sw.on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--text); }
 .dc-opt.br i { width: 56px; height: 16px; border-radius: 5px; background: linear-gradient(180deg, var(--b0), var(--b1) 45%, var(--b2)); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .3); -webkit-mask: repeating-linear-gradient(90deg, #000 0 6px, rgba(0, 0, 0, .75) 6px 8px); mask: repeating-linear-gradient(90deg, #000 0 6px, rgba(0, 0, 0, .75) 6px 8px); }
+.dc-opt.fl img, .dc-opt.fl .ph { width: 34px; height: 46px; border-radius: 6px 14px 6px 6px; object-fit: cover; }
+.dc-opt.fl .ph { display: grid; place-items: center; background: var(--surface-2); color: var(--muted); font-size: 1.1rem; }
+.dc-opt.fl .ph svg { width: 18px; height: 18px; }
+.dc-opt.upload { cursor: pointer; }
+.dc-opt:disabled { opacity: .45; cursor: default; transform: none; }
+.dc-opt.pill { padding: .4rem .8rem; font-weight: 700; font-size: .8rem; color: var(--muted); }
+.dc-opt.pill.on { color: var(--text); }
 
 /* ═══════════ custom arena ═══════════ */
 .arena-chip { position: relative; }

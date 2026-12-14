@@ -8,7 +8,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SECTORS, R, scoreAt } from './engine.js';
 import { BOARD_SKINS } from './board.js';
 import { loadHand, poseHand, GRIP } from './hand.js';
-import { FLIGHTS, BARRELS, drawFlight } from './dartstyle.js';
+import { BARRELS, SHAFTS, drawFlight, dartStyle, flightSrc, flightImage, FLIGHT_SHAPES } from './dartstyle.js';
 import { buildThrower } from './thrower.js';
 
 const U = 0.01; // world units per millimetre
@@ -446,45 +446,107 @@ function shared() {
 const barrelCache = new Map();
 
 /** A dart in the player's colour; style = { flight, barrel, color } from the customiser. */
+/** Flight geometry for a shape, with UVs across (u) and along (v) the flight, from y = 0 to 0.4. */
+const flightGeoCache = new Map();
+function flightGeo(shape) {
+  if (flightGeoCache.has(shape)) return flightGeoCache.get(shape);
+  const W = 0.19;
+  const L = 0.4;
+  const sh = new THREE.Shape();
+  (FLIGHT_SHAPES[shape] ?? FLIGHT_SHAPES.standard).forEach((p, i) => {
+    if (p[0] === 'q') sh.quadraticCurveTo(p[1] * W, p[2] * L, p[3] * W, p[4] * L);
+    else if (i) sh.lineTo(p[0] * W, p[1] * L);
+    else sh.moveTo(p[0] * W, p[1] * L);
+  });
+  sh.closePath();
+  const g = new THREE.ShapeGeometry(sh, 16);
+  const pos = g.attributes.position;
+  const uv = g.attributes.uv;
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / W, pos.getY(i) / L);
+  flightGeoCache.set(shape, g);
+  return g;
+}
+
+/** A shaft of a given length, starting where the barrel ends (0.83). */
+const shaftGeoCache = new Map();
+function shaftGeo(len) {
+  if (!shaftGeoCache.has(len)) {
+    const g = new THREE.CylinderGeometry(0.0118, 0.0128, len, 20);
+    g.translate(0, 0.83 + len / 2, 0);
+    shaftGeoCache.set(len, g);
+  }
+  return shaftGeoCache.get(len);
+}
+
+let carbonTex = null;
+function shaftMaterial(mat, color) {
+  const key = `${mat}|${color}`;
+  if (shaftCache.has(key)) return shaftCache.get(key);
+  let m;
+  if (mat === 'carbon') {
+    carbonTex ??= canvasTex(64, 64, (ctx, w, h) => {
+      ctx.fillStyle = '#0d0e10';
+      ctx.fillRect(0, 0, w, h);
+      for (let y = 0; y < h; y += 8) for (let x = 0; x < w; x += 8) {
+        ctx.fillStyle = (x + y) % 16 ? '#2a2c31' : '#18191c';
+        ctx.fillRect(x, y, 8, 4);
+        ctx.fillStyle = (x + y) % 16 ? '#18191c' : '#2a2c31';
+        ctx.fillRect(x, y + 4, 8, 4);
+      }
+    }, { repeat: true });
+    carbonTex.repeat.set(2, 14);
+    m = new THREE.MeshPhysicalMaterial({ map: carbonTex, metalness: 0.2, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 });
+  } else if (mat === 'nylon') m = new THREE.MeshStandardMaterial({ color, metalness: 0, roughness: 0.55 });
+  // anodised aluminium with a clear coat
+  else m = new THREE.MeshPhysicalMaterial({ color, metalness: 0.85, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.12 });
+  shaftCache.set(key, m);
+  return m;
+}
+
+/** A dart in the player's colour; style from the customiser (see dartStyle). */
 function buildDart(color, style) {
-  style ??= {};
+  const st = dartStyle(style ?? {});
   const S = shared();
-  const fc = /^#[0-9a-f]{6}$/i.test(style.color ?? '') ? style.color : color;
-  const pattern = FLIGHTS.includes(style.flight) ? style.flight : 'classic';
-  const fkey = `${fc}|${pattern}`;
-  const bk = BARRELS[style.barrel] ? style.barrel : 'silver';
+  const fc = st.color || color;
+  const src = flightSrc(st);
+  const fkey = `${fc}|${st.flight}|${src ? src.length + src.slice(-40) : ''}`;
+  const bk = st.barrel;
   if (!barrelCache.has(bk)) {
     const b = BARRELS[bk];
     barrelCache.set(bk, bk === 'silver' ? S.tungsten : new THREE.MeshStandardMaterial({ color: b.color, metalness: b.metalness, roughness: b.roughness + 0.04, bumpMap: S.knurl, bumpScale: 0.6 }));
   }
-  color = fc;
-  // anodised aluminium shaft with a clear coat
-  if (!shaftCache.has(color)) shaftCache.set(color, new THREE.MeshPhysicalMaterial({ color: shade(color, -70), metalness: 0.85, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.12 }));
   if (!flightCache.has(fkey)) {
+    let paint = null;
+    const tex = canvasTex(256, 512, (ctx, w, h) => {
+      paint = () => {
+        drawFlight(ctx, w, h, fc, st.flight, src ? flightImage(src) : null);
+        finishFlight(ctx, w, h);
+      };
+      paint();
+    });
+    // a picture arrives later: paint it in when it does
+    if (src) flightImage(src, () => {
+      paint();
+      tex.needsUpdate = true;
+    });
     flightCache.set(
       fkey,
       // printed polyester flight with a glossy laminate
-      new THREE.MeshPhysicalMaterial({
-        map: canvasTex(256, 512, (ctx, w, h) => {
-          drawFlight(ctx, w, h, fc, pattern);
-          finishFlight(ctx, w, h);
-        }),
-        roughness: 0.55,
-        metalness: 0,
-        clearcoat: 1,
-        clearcoatRoughness: 0.18,
-        side: THREE.DoubleSide,
-      }),
+      new THREE.MeshPhysicalMaterial({ map: tex, roughness: 0.55, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.18, side: THREE.DoubleSide }),
     );
   }
+  const len = SHAFTS[st.shaft];
   const g = new THREE.Group();
   g.add(new THREE.Mesh(S.point, S.steel));
   g.add(new THREE.Mesh(S.barrel, barrelCache.get(bk)));
-  g.add(new THREE.Mesh(S.shaft, shaftCache.get(color)));
+  g.add(new THREE.Mesh(shaftGeo(len), shaftMaterial(st.shaftMat, st.shaftColor || shade(fc, -70))));
   g.add(new THREE.Mesh(S.collar, S.collarMat));
   const flights = new THREE.Group();
+  // the flights sit on the back of the shaft
+  flights.position.y = 0.83 + len - 0.15;
+  const geo = flightGeo(st.shape);
   for (let k = 0; k < 4; k++) {
-    const m = new THREE.Mesh(S.flight, flightCache.get(fkey));
+    const m = new THREE.Mesh(geo, flightCache.get(fkey));
     m.rotation.y = k * (Math.PI / 2) + Math.PI / 4;
     flights.add(m);
   }

@@ -155,14 +155,22 @@ test('backups carry dart styles and the custom arena, cleaned', () => {
   const evil = {
     app: 'BULLSEYE',
     data: {
-      darts: { ' Gabby ': { flight: 'flame', barrel: 'gold', color: '#ff0000' }, x: { flight: '<svg>', barrel: 'lead', color: 'red;x' } },
+      darts: {
+        ' Gabby ': { flight: 'flame', barrel: 'gold', color: '#ff0000' },
+        x: { flight: '<svg>', barrel: 'lead', color: 'red;x', shape: 'evil', shaft: 'huge', shaftMat: 'gold', shaftColor: 'url(x)', photo: 'javascript:x' },
+        y: { flight: 'photo', photo: 'data:image/jpeg;base64,QUJD', shape: 'kite', shaft: 'long', shaftMat: 'carbon', shaftColor: '#00ff00' },
+        z: { flight: 'art:lion' },
+      },
       prefs: { theme: 'custom', customTheme: { name: '<b>Win</b>', mode: 'light', accent: 'url(x)', wall: 'lava', dark: '#112233' } },
       stats: { a: { name: 'A', dblTargets: { D16: { a: 4, h: 'x' }, D99: { a: 1, h: 1 }, '<i>': { a: 1, h: 1 } } } },
     },
   };
   const { data } = readBackup(JSON.stringify(evil));
-  assert.deepEqual(data.darts.gabby, { flight: 'flame', barrel: 'gold', color: '#ff0000' });
-  assert.deepEqual(data.darts.x, { flight: 'classic', barrel: 'silver', color: '' });
+  const base = { shape: 'standard', shaft: 'medium', shaftMat: 'aluminium', shaftColor: '' };
+  assert.deepEqual(data.darts.gabby, { ...base, flight: 'flame', barrel: 'gold', color: '#ff0000' });
+  assert.deepEqual(data.darts.x, { ...base, flight: 'classic', barrel: 'silver', color: '' });
+  assert.deepEqual(data.darts.y, { flight: 'photo', photo: 'data:image/jpeg;base64,QUJD', shape: 'kite', shaft: 'long', shaftMat: 'carbon', shaftColor: '#00ff00', barrel: 'silver', color: '' });
+  assert.equal(data.darts.z.flight, 'art:lion');
   assert.equal(data.prefs.theme, 'custom');
   assert.equal(data.prefs.customTheme.accent, '#f5c46b', 'bad colour replaced');
   assert.equal(data.prefs.customTheme.wall, 'panels');
