@@ -2187,6 +2187,9 @@ html.in-game.tv .view-game { height: 100dvh; }
   opacity: .62;
   filter: saturate(.85) brightness(.9);
 }
+/* the venue (Settings -> Venue): a pub or a basement game room instead of the arena */
+html[data-venue='pub'] .backdrop::before { background-image: url('../assets/env/pub.jpg'); background-position: center 46%; filter: saturate(.9) brightness(.8) blur(2px); }
+html[data-venue='basement'] .backdrop::before { background-image: url('../assets/env/basement.jpg'); background-position: center 50%; filter: saturate(.9) brightness(.8) blur(2px); }
 /* keep the theme's colour: its glows sit over the photo */
 .backdrop .glow { mix-blend-mode: soft-light; opacity: .65; }
 [data-tone='light'] .backdrop::before, [data-theme='daylight'] .backdrop::before { display: none; }

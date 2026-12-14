@@ -639,6 +639,32 @@ function loadBoardModel() {
   return boardModel;
 }
 
+const wallTex = new Map();
+function venueWallTexture(venue) {
+  if (!wallTex.has(venue))
+    wallTex.set(
+      venue,
+      new THREE.TextureLoader()
+        .loadAsync(`assets/env/wall-${venue}.jpg`)
+        .then((t) => {
+          t.colorSpace = THREE.SRGBColorSpace;
+          t.wrapS = t.wrapT = THREE.RepeatWrapping;
+          const n = venue === 'pub' ? 3.4 : 2;
+          t.repeat.set(n, n);
+          t.anisotropy = 8;
+          return t;
+        })
+        .catch(() => null),
+    );
+  return wallTex.get(venue);
+}
+
+let stageModel = null;
+function loadStageModel() {
+  stageModel ??= new GLTFLoader().loadAsync('assets/models/stage.glb').catch(() => null);
+  return stageModel;
+}
+
 /* The venue panoramas (made with AI), shared by every board. */
 const venueTex = new Map();
 function venueTexture(venue) {
@@ -733,6 +759,7 @@ export class Board3D {
     wall.position.z = -0.75;
     wall.receiveShadow = true;
     s.add(wall);
+    this.wall = wall;
 
     // Board body (metal band) and sisal face
     const band = new THREE.Mesh(
@@ -982,7 +1009,9 @@ export class Board3D {
     this.wallMat.emissive = new THREE.Color(sc.wall === 'grid' ? sc.led2 : '#000000');
     this.wallMat.emissiveMap = sc.wall === 'grid' ? this.wallTex : null;
     this.wallMat.emissiveIntensity = sc.wall === 'grid' ? 0.35 : 0;
+    this.wallMat.color.set('#ffffff');
     this.wallMat.needsUpdate = true;
+    this.applyVenueWall(); // a pub or basement keeps its own wall whatever the theme
 
     const limg = this.ledTex.image;
     const lctx = limg.getContext('2d');
@@ -1059,10 +1088,28 @@ export class Board3D {
     this.resize();
   }
 
-  /** The venue around the board: its panorama lights and reflects in the metal. */
+  /** The wall behind the board in a pub (oak panelling) or a basement (concrete); the arena uses the theme's. */
+  applyVenueWall() {
+    const venue = this.venue;
+    if (!venue || venue === 'arena' || !this.wallMat) return;
+    venueWallTexture(venue).then((t) => {
+      if (!t || this.dead || this.venue !== venue) return;
+      this.wallMat.map = t;
+      this.wallMat.color.set(venue === 'pub' ? '#a8978a' : '#b4b4b4');
+      this.wallMat.emissive.set('#000000');
+      this.wallMat.emissiveMap = null;
+      this.wallMat.emissiveIntensity = 0;
+      this.wallMat.needsUpdate = true;
+    });
+  }
+
+  /** The venue around the board: its wall, and its panorama lights and reflects in the metal. */
   setVenue(venue) {
     if (!['arena', 'pub', 'basement'].includes(venue)) venue = 'arena';
+    const was = this.venue;
     this.venue = venue;
+    if (was && was !== venue && this.skinName) this.setSkin(this.skinName);
+    else this.applyVenueWall();
     venueTexture(venue).then((tex) => {
       if (!tex || this.dead || this.venue !== venue) return;
       const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -1541,6 +1588,49 @@ export class Board3D {
       return true;
     });
     this.crowdCheer = (level) => this.crowd?.cheer(level);
+
+    // The venue: the arena has the stands, the screens and a stage; a pub or a basement is
+    // just the room around you, from its panorama, with an oche on the floor.
+    const venue = this.venue ?? 'arena';
+    const arena = venue === 'arena';
+    if (!arena) {
+      this.crowd.group.visible = false;
+      this.cineSet.forEach((o) => {
+        if (o !== floor && o !== light && o !== light.target && o !== rim && o !== rim.target) o.visible = false;
+      });
+      this.wall.visible = false;
+    }
+    venueTexture(venue).then((t) => {
+      if (!t || !this.stage) return;
+      this.scene.background = t;
+      this.scene.backgroundBlurriness = arena ? 0.25 : 0.08;
+      this.scene.backgroundIntensity = arena ? 0.5 : 0.85;
+    });
+    // the stage, modelled in Blender (tools/blender/stage.py)
+    const stageGroup = new THREE.Group();
+    this.cineSet.push(stageGroup);
+    loadStageModel().then((g) => {
+      if (!g || !this.stage) return;
+      const mats = {
+        stage: new THREE.MeshStandardMaterial({ color: '#0d0f13', roughness: 0.32, metalness: 0.4 }),
+        edge: new THREE.MeshStandardMaterial({ color: '#000', emissive: sc.led, emissiveIntensity: 2.2 }),
+        oche: new THREE.MeshStandardMaterial({ color: '#d8dbe0', roughness: 0.28, metalness: 1 }),
+        truss: new THREE.MeshStandardMaterial({ color: '#c3c7cc', roughness: 0.35, metalness: 1 }),
+        cans: new THREE.MeshStandardMaterial({ color: '#16181c', roughness: 0.4, metalness: 0.7 }),
+      };
+      this.cineDispose.push(...Object.values(mats));
+      Object.entries(mats).forEach(([name, mat]) => {
+        if (!arena && name !== 'oche') return; // a pub or basement only has the oche
+        const src = g.scene.getObjectByName(name);
+        if (!src?.geometry) return;
+        const m = new THREE.Mesh(src.geometry.clone(), mat);
+        m.castShadow = name !== 'edge';
+        m.receiveShadow = true;
+        if (!arena) m.position.y = -1.2; // no platform: the oche sits on the floor
+        stageGroup.add(m);
+      });
+      this.shadowDirty = true;
+    });
     this.cineSet.forEach((o) => this.scene.add(o));
   }
 
@@ -1566,6 +1656,8 @@ export class Board3D {
     this.crowd?.dispose();
     this.crowd = null;
     this.crowdCheer = null;
+    this.scene.background = null;
+    if (this.wall) this.wall.visible = true;
     this.setCameraFov(26, 1);
     this.resize();
   }

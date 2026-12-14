@@ -6,7 +6,7 @@ import { dartStyle } from './dartstyle.js';
 const KEY = 'bullseye:v1';
 
 const defaults = () => ({
-  prefs: { theme: 'championship', lang: null, sound: true, voice: true, autoNext: true, motion: 'on', quality: 'high', commentary: 'classic', broadcast: true, input: 'board', walkOn: true, voiceName: {}, customTheme: null },
+  prefs: { theme: 'championship', lang: null, sound: true, voice: true, autoNext: true, motion: 'on', quality: 'high', commentary: 'classic', venue: 'arena', broadcast: true, input: 'board', walkOn: true, voiceName: {}, customTheme: null },
   config: { mode: '501', doubleOut: true, format: 'single', legs: 3, sets: 1, teams: false },
   roster: [],
   photos: {},
@@ -290,6 +290,7 @@ export function readBackup(text) {
   for (const k of Object.keys(base.prefs)) if (typeof src.prefs?.[k] === typeof base.prefs[k] || (k === 'lang' && ['he', 'en'].includes(src.prefs?.lang))) prefs[k] = src.prefs[k];
   if (!THEMES.includes(prefs.theme) && prefs.theme !== 'custom') prefs.theme = base.prefs.theme;
   if (!['off', 'classic', 'hype', 'roast', 'dry'].includes(prefs.commentary)) prefs.commentary = base.prefs.commentary;
+  if (!['arena', 'pub', 'basement'].includes(prefs.venue)) prefs.venue = base.prefs.venue;
   if (!['on', 'off'].includes(prefs.motion)) prefs.motion = base.prefs.motion;
   if (!['high', 'low'].includes(prefs.quality)) prefs.quality = base.prefs.quality;
   if (!['board', 'keypad'].includes(prefs.input)) prefs.input = base.prefs.input;

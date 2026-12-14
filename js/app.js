@@ -136,6 +136,7 @@ function applyPrefs() {
   root.dataset.tone = prefs.theme === 'custom' && custom?.light ? 'light' : prefs.theme === 'daylight' ? 'light' : 'dark';
   root.dataset.theme = prefs.theme;
   root.dataset.motion = prefs.motion;
+  root.dataset.venue = prefs.venue ?? 'arena';
   root.dataset.quality = prefs.quality;
   configureFx({ sound: prefs.sound, voice: prefs.voice, lang: prefs.lang, voiceName: prefs.voiceName?.[prefs.lang] ?? '' });
   configureVoice({ voice: prefs.voice, lang: prefs.lang });
@@ -233,7 +234,7 @@ function icon(name) {
 function makeBoard(host, opts) {
   if (Board3D && prefs.quality === 'high') {
     try {
-      return new Board3D(host, opts);
+      return new Board3D(host, { venue: prefs.venue, ...opts });
     } catch (e) {
       console.warn('3D board failed, using 2D', e);
       host.querySelectorAll('canvas, .b3d-overlay').forEach((n) => n.remove());
@@ -3480,6 +3481,9 @@ function openSettings() {
       <div class="field"><span class="label">${t('language')}</span>
         <div class="seg"><button data-lang="he" class="${prefs.lang === 'he' ? 'on' : ''}">עברית</button><button data-lang="en" class="${prefs.lang === 'en' ? 'on' : ''}">English</button></div>
       </div>
+      <label class="field"><span class="label">${t('venue')}</span>
+        <select data-pref-select="venue">${['arena', 'pub', 'basement'].map((k) => `<option value="${k}" ${(prefs.venue ?? 'arena') === k ? 'selected' : ''}>${t('venue_' + k)}</option>`).join('')}</select>
+      </label>
       ${row('sound', t('sound'))}
       ${row('voice', t('voice'))}
       <label class="field commentary-pick"><span class="label">${icon('mic')} ${t('commentator')}</span>
@@ -3531,6 +3535,11 @@ function openSettings() {
       prefs[e.target.dataset.prefSelect] = e.target.value;
       save();
       configureCaller({ commentary: prefs.commentary });
+      if (e.target.dataset.prefSelect === 'venue') {
+        document.documentElement.dataset.venue = prefs.venue;
+        [state.board, state.demo, state.statsBoard].forEach((b) => b?.setVenue?.(prefs.venue));
+        return;
+      }
       if (e.target.value !== 'off') {
         const rec = getLang() === 'he' && voiceReady() && commentTake(e.target.value, 'start');
         if (rec) speak([rec.key], { interrupt: true });
