@@ -30,13 +30,18 @@ export const liveBusy = () => busy;
 
 const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
-/** Check the server: 'ok' | 'novoice' | 'token' | 'down'. */
+let voiceError = null;
+/** Why the last line came without a voice (ElevenLabs' answer), or null. */
+export const liveVoiceError = () => voiceError;
+
+/** Check the server: 'ok' | 'novoice' | 'token' | 'down' (the reason for 'novoice' is in liveVoiceError()). */
 export async function liveCheck(url, token) {
   try {
     const r = await fetch(`${String(url).trim().replace(/\/+$/, '')}/health`, { headers: { Authorization: `Bearer ${String(token).trim()}` } });
     if (r.status === 401) return 'token';
     if (!r.ok) return 'down';
     const j = await r.json();
+    voiceError = j.voice ? null : j.voice_error ?? null;
     return j.voice ? 'ok' : 'novoice';
   } catch {
     return 'down';
@@ -63,6 +68,7 @@ export async function liveLine({ lang, personality, moment, facts }, { timeout =
     if (!r.ok) return null;
     const j = await r.json();
     if (!j?.text) return null;
+    voiceError = j.audio ? null : j.voice_error ?? 'no voice';
     recent.push(j.text);
     if (recent.length > 12) recent.shift();
     return { text: j.text, audio: j.audio ? fromB64(j.audio) : null };

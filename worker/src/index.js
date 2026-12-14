@@ -76,18 +76,28 @@ async function writeLine(env, { lang, personality, moment, facts, recent }) {
   return text || null;
 }
 
+/** Speech for the line: { audio } or { error } saying why there is none. */
 async function voice(env, text) {
-  if (!env.ELEVENLABS_VOICE_ID) return null;
+  if (!env.ELEVENLABS_API_KEY) return { error: 'ELEVENLABS_API_KEY is not set' };
+  if (!env.ELEVENLABS_VOICE_ID) return { error: 'ELEVENLABS_VOICE_ID is not set' };
   const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(env.ELEVENLABS_VOICE_ID)}?output_format=mp3_44100_64`, {
     method: 'POST',
     headers: { 'xi-api-key': env.ELEVENLABS_API_KEY, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
     body: JSON.stringify({ text, model_id: env.ELEVENLABS_MODEL || 'eleven_v3' }),
   });
   if (!res.ok) {
-    console.log('tts', res.status, (await res.text()).slice(0, 300));
-    return null;
+    const detail = (await res.text()).slice(0, 400);
+    console.log('tts', res.status, detail);
+    let msg = detail;
+    try {
+      const j = JSON.parse(detail);
+      msg = j?.detail?.message ?? j?.detail?.status ?? j?.message ?? detail;
+    } catch {
+      /* plain text */
+    }
+    return { error: `ElevenLabs ${res.status}: ${String(msg).slice(0, 200)}` };
   }
-  return toB64(await res.arrayBuffer());
+  return { audio: toB64(await res.arrayBuffer()) };
 }
 
 export default {
@@ -99,7 +109,11 @@ export default {
     if (!env.ACCESS_TOKEN || token !== env.ACCESS_TOKEN) return json(env, origin, { error: 'token' }, 401);
 
     const { pathname } = new URL(request.url);
-    if (request.method === 'GET' && pathname === '/health') return json(env, origin, { ok: true, voice: !!env.ELEVENLABS_VOICE_ID });
+    if (request.method === 'GET' && pathname === '/health') {
+      // a real test of the voice, so the game can say what is wrong
+      const v = await voice(env, 'בדיקה');
+      return json(env, origin, { ok: true, voice: !!v.audio, voice_error: v.error ?? null, model: env.ELEVENLABS_MODEL || 'eleven_v3' });
+    }
     if (request.method !== 'POST' || pathname !== '/line') return json(env, origin, { error: 'not found' }, 404);
 
     let body;
@@ -112,8 +126,8 @@ export default {
     try {
       const text = await writeLine(env, body);
       if (!text) return json(env, origin, { error: 'no line' }, 502);
-      const audio = await voice(env, text);
-      return json(env, origin, { text, audio });
+      const v = await voice(env, text);
+      return json(env, origin, { text, audio: v.audio ?? null, voice_error: v.error ?? null });
     } catch (e) {
       console.log('line', e?.status ?? '', e?.message ?? e);
       return json(env, origin, { error: 'upstream', status: e?.status ?? null }, 502);

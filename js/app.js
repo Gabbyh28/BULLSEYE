@@ -9,7 +9,7 @@ import { load, save, flush, recordLeg, recordMatch, resetStats, exportBackup, re
 import { t, setLang, getLang } from './i18n.js';
 import { call180, callTurnScore, callBust, callGameShot, callUpNext, callIntro, callVersus, callGameOn, callRivalry, callChampion, callCheck } from './caller.js';
 import { initVoice, configureVoice, unlockVoice, warmVoice, voiceReady, speak, speakAudio, commentTake } from './voice.js';
-import { liveOn, liveBusy, liveLine, liveConfig, setLiveConfig, liveCheck } from './live.js';
+import { liveOn, liveBusy, liveLine, liveConfig, setLiveConfig, liveCheck, liveVoiceError } from './live.js';
 import { hasNameVoice } from './clips.js';
 import { playWalkOn } from './walkon.js';
 import { FLIGHTS, BARRELS, drawFlight, drawDartPreview } from './dartstyle.js';
@@ -1466,8 +1466,12 @@ function commentate(moment, { force = false } = {}) {
       if (state.view !== view) return;
       if (!r) return commentateRecorded(moment, turnNo); // server slow or down: the recorded lines
       showCaption(r.text);
-      if (!r.audio) say(r.text, { rate: 1.03 });
-      else speakAudio(r.audio);
+      // only the natural voice: never the device's robot voice, which would also talk over the caller
+      if (r.audio) speakAudio(r.audio);
+      else if (!commentary.voiceWarned) {
+        commentary.voiceWarned = true;
+        toast(esc(`${t('liveVoiceFail')} ${liveVoiceError() ?? ''}`));
+      }
     });
     return;
   }
@@ -3496,7 +3500,7 @@ function openSettings() {
       liveCheck(url, token).then((r) => {
         if (r === 'ok' || r === 'novoice') {
           setLiveConfig(url, token);
-          msg.textContent = r === 'ok' ? t('liveOk') : t('liveNoVoice');
+          msg.textContent = r === 'ok' ? t('liveOk') : `${t('liveNoVoice')} ${liveVoiceError() ?? ''}`;
           const st = $('.live-state');
           if (st) (st.textContent = t('liveOn')), st.classList.add('on');
         } else msg.textContent = r === 'token' ? t('liveBadToken') : t('liveDown');
