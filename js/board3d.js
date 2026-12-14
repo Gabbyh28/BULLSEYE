@@ -69,10 +69,14 @@ function loadPhoto(key, src) {
   img.onload = () => {
     PHOTO[key] = img;
     if (key === 'sisal') boards.forEach((b) => b.usePhotoSisal());
+    if (key === 'detail') boards.forEach((b) => b.skinName && b.setSkin(b.skinName));
   };
   img.src = src;
 }
 loadPhoto('sisal', 'assets/real/sisal.jpg');
+// The face baked in Blender (tools/blender/board_face.py) from a sisal photo made with AI:
+// fibre light and shade plus the contact shadows of the real wires, staples and numbers.
+loadPhoto('detail', 'assets/board/face-detail.jpg');
 loadPhoto('crowd', 'assets/real/crowd.jpg');
 
 /** The sisal photo mirrored 2×2, so tiling it never shows a seam. */
@@ -123,6 +127,18 @@ function drawFace(ctx, S, skin) {
   });
   arc(R.bull, R.outerBull, 0, Math.PI * 2, skin.green);
   arc(0, R.bull, 0, Math.PI * 2, skin.red);
+
+  if (PHOTO.detail) {
+    // the baked face: each bed's colour times the fibres and the wires' contact shadows
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(c, c, BOARD_R / U * k, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.drawImage(PHOTO.detail, 0, 0, S, S);
+    ctx.restore();
+    return;
+  }
 
   // Sisal: the real bristle photo laid over the bed colours (overlay keeps each
   // bed's colour and adds the fibre light and shadow); procedural fibres until it loads.
@@ -576,6 +592,19 @@ function loadBoardModel() {
   return boardModel;
 }
 
+let faceNormalTex = null;
+function faceNormal() {
+  faceNormalTex ??= new THREE.TextureLoader()
+    .loadAsync('assets/board/face-normal.jpg')
+    .then((t) => {
+      t.colorSpace = THREE.NoColorSpace;
+      t.anisotropy = 8;
+      return t;
+    })
+    .catch(() => null);
+  return faceNormalTex;
+}
+
 const wallTex = new Map();
 function venueWallTexture(venue) {
   if (!wallTex.has(venue))
@@ -720,6 +749,14 @@ export class Board3D {
       metalness: 0,
       envMapIntensity: 0.08,
     });
+    faceNormal().then((t) => {
+      if (!t || this.dead) return;
+      // the fibre relief baked in Blender replaces the procedural bump
+      this.faceMat.normalMap = t;
+      this.faceMat.normalScale.set(0.9, 0.9);
+      this.faceMat.bumpMap = null;
+      this.faceMat.needsUpdate = true;
+    });
     const face = new THREE.Mesh(new THREE.CircleGeometry(BOARD_R, 160), this.faceMat);
     face.receiveShadow = true;
     s.add(face);
@@ -733,7 +770,7 @@ export class Board3D {
     this.paintNumbers();
 
     // Spider (raised round wires)
-    this.wireMat = new THREE.MeshStandardMaterial({ color: '#f2f2f2', metalness: 1, roughness: 0.32, envMapIntensity: 0.45 });
+    this.wireMat = new THREE.MeshStandardMaterial({ color: '#f2f2f2', metalness: 0.9, roughness: 0.3, envMapIntensity: 0.28 });
     const spider = new THREE.Group();
     [R.bull, R.outerBull, R.trebleIn, R.trebleOut, R.doubleIn, R.doubleOut].forEach((r) => {
       const t = new THREE.Mesh(new THREE.TorusGeometry(r * U, 0.0062, 8, Math.max(48, Math.round(r * 1.2))), this.wireMat);
@@ -2351,7 +2388,7 @@ export class Board3D {
   usePhotoSisal() {
     if (this.dead || !this.faceTex) return;
     const tile = mirroredSisal();
-    if (tile && this.bumpTex) {
+    if (tile && this.bumpTex && !this.faceMat.normalMap) {
       const bimg = this.bumpTex.image;
       const bx = bimg.getContext('2d');
       bx.drawImage(tile, 0, 0, bimg.width, bimg.height);
