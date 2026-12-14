@@ -17,5 +17,7 @@ keep_vars = true
 ALLOWED_ORIGIN = "https://gabbyh28.github.io"
 # The ElevenLabs speech model (the voice id is set in the dashboard, see above).
 ELEVENLABS_MODEL = "eleven_v3"
+# The Claude model that writes the lines (Haiku is the fastest; "claude-opus-5-5" writes best but is slower).
+LINE_MODEL = "claude-haiku-5-5"
 # "female" or "male": how the commentator speaks about themselves in Hebrew.
 VOICE_GENDER = "female"

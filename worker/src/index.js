@@ -58,14 +58,44 @@ const toB64 = (buf) => {
   return btoa(s);
 };
 
+/*
+ * A single dart is called from a fixed phrase, not written by Claude: that is instant, and
+ * once a phrase has been voiced its audio is kept in Cloudflare's cache, so the next
+ * "טריפל עשרים!" plays straight away.
+ */
+const HE_NUM = ['', 'אחת', 'שתיים', 'שלוש', 'ארבע', 'חמש', 'שש', 'שבע', 'שמונה', 'תשע', 'עשר', 'אחת עשרה', 'שתים עשרה', 'שלוש עשרה', 'ארבע עשרה', 'חמש עשרה', 'שש עשרה', 'שבע עשרה', 'שמונה עשרה', 'תשע עשרה', 'עשרים'];
+const EN_NUM = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+
+export function dartCall(lang, moment, facts) {
+  const he = lang === 'he';
+  const label = String(moment?.dart ?? '');
+  const so = facts?.current_turn?.darts_so_far ?? [];
+  const again = so.length >= 2 && so.at(-1) === so.at(-2);
+  if (!label || label === 'MISS') return he ? pick(['החטאה…', 'מחוץ ללוח!', 'אוי, החטאה.']) : pick(['Missed.', 'Off the board!', 'Oh, a miss.']);
+  if (label === 'BULL') return he ? pick(['בולסאיי!!!', 'בול! באמצע!', 'בולסאיי! מושלם!']) : pick(['Bullseye!!!', 'Bang in the middle!', 'Bullseye!']);
+  if (label === '25') return he ? pick(['עשרים וחמש.', 'הבול החיצוני.', 'עשרים וחמש, ליד הבול.']) : pick(['Twenty-five.', 'Outer bull.']);
+  const kind = label[0];
+  const n = Number(label.slice(1));
+  const name = (he ? HE_NUM : EN_NUM)[n] ?? String(n);
+  if (kind === 'T') {
+    if (n === 20) return again ? (he ? pick(['ועוד טריפל עשרים!!', 'שוב טריפל עשרים!!']) : pick(['And another treble twenty!!', 'Treble twenty again!!'])) : he ? pick(['טריפל עשרים!', 'בטריפל עשרים!', 'טריפל עשרים, יפה!']) : pick(['Treble twenty!', 'In the treble twenty!']);
+    return he ? pick([`טריפל ${name}!`, `טריפל ${name}, יפה.`]) : pick([`Treble ${name}!`, `Treble ${name}, nice.`]);
+  }
+  if (kind === 'D') return he ? pick([`דאבל ${name}!`, `בדאבל ${name}!`]) : pick([`Double ${name}!`, `In the double ${name}!`]);
+  const cap = name.charAt(0).toUpperCase() + name.slice(1);
+  return he ? pick([`${name}.`, `${name}…`, `רק ${name}.`]) : pick([`${cap}.`, `Just ${name}.`]);
+}
+
 async function writeLine(env, { lang, personality, moment, facts, recent, sole }) {
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
-  const response = await client.beta.messages.create({
-    model: 'claude-opus-5-5',
-    max_tokens: 2000,
-    output_config: { effort: 'low' }, // a short line, wanted fast
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
+  // Claude Haiku 5.5: the fastest model, so the line comes while the moment is still live
+  const model = env.LINE_MODEL || 'claude-haiku-5-5';
+  const response = await client.messages.create({
+    model,
+    max_tokens: 400,
+    output_config: { effort: 'low' },
+    ...(/haiku/.test(model) ? { thinking: { type: 'disabled' } } : {}),
     system: systemPrompt({ lang, personality, gender: env.VOICE_GENDER, sole: !!sole }),
     messages: [
       {
@@ -85,9 +115,15 @@ async function writeLine(env, { lang, personality, moment, facts, recent, sole }
 }
 
 /** Speech for the line: { audio } or { error } saying why there is none. */
-async function voice(env, text) {
+async function voice(env, text, { cache = false } = {}) {
   if (!env.ELEVENLABS_API_KEY) return { error: 'ELEVENLABS_API_KEY is not set' };
   if (!env.ELEVENLABS_VOICE_ID) return { error: 'ELEVENLABS_VOICE_ID is not set' };
+  const model = env.ELEVENLABS_MODEL || 'eleven_v3';
+  const key = cache && globalThis.caches ? new Request(`https://tts-cache.bullseye/${encodeURIComponent(env.ELEVENLABS_VOICE_ID)}/${model}/${encodeURIComponent(text)}`) : null;
+  if (key) {
+    const hit = await caches.default.match(key);
+    if (hit) return { audio: toB64(await hit.arrayBuffer()), cached: true };
+  }
   const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(env.ELEVENLABS_VOICE_ID)}?output_format=mp3_44100_64`, {
     method: 'POST',
     headers: { 'xi-api-key': env.ELEVENLABS_API_KEY, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
@@ -105,7 +141,9 @@ async function voice(env, text) {
     }
     return { error: `ElevenLabs ${res.status}: ${String(msg).slice(0, 200)}` };
   }
-  return { audio: toB64(await res.arrayBuffer()) };
+  const buf = await res.arrayBuffer();
+  if (key) await caches.default.put(key, new Response(buf, { headers: { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'public, max-age=31536000' } }));
+  return { audio: toB64(buf) };
 }
 
 export default {
@@ -132,9 +170,10 @@ export default {
     }
     if (JSON.stringify(body).length > 12000) return json(env, origin, { error: 'too big' }, 413);
     try {
-      const text = await writeLine(env, body);
+      const isDart = body?.moment?.situation === 'dart';
+      const text = isDart ? dartCall(body.lang, body.moment, body.facts) : await writeLine(env, body);
       if (!text) return json(env, origin, { error: 'no line' }, 502);
-      const v = await voice(env, text);
+      const v = await voice(env, text, { cache: isDart });
       return json(env, origin, { text, audio: v.audio ?? null, voice_error: v.error ?? null });
     } catch (e) {
       console.log('line', e?.status ?? '', e?.message ?? e);
