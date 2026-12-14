@@ -1004,6 +1004,7 @@ function startMatch() {
   }
   data.roster.forEach((p) => (p.name = p.name.trim()));
   data.match = newMatch(c, data.roster);
+  freshBoard();
   state.undo = [];
   save();
   data.roster.forEach((p) => prefetchClip(p.name));
@@ -1019,6 +1020,17 @@ function startMatch() {
 const match = () => data.match;
 /** A new match, stamped so a saved undo history can be matched to it after a reload. */
 const newMatch = (config, roster) => ({ ...createMatch(config, roster), started: Date.now() });
+
+/** Every match starts on a fresh board: no holes from earlier games. */
+function freshBoard() {
+  if (state.board?.clearHoles) state.board.clearHoles();
+  else
+    try {
+      localStorage.removeItem('bullseye:holes');
+    } catch {
+      /* ignore */
+    }
+}
 const UNDO_KEY = 'bullseye:undo';
 /** Keep the last few undo steps in this tab's session storage (survives a reload, not a new tab). */
 function writeUndo() {
@@ -3145,6 +3157,7 @@ function renderReport(main) {
     else if (b.dataset.rp === 'new') go('lobby');
     else if (b.dataset.rp === 'rematch') {
       data.match = newMatch(rep.config, rep.roster.filter((p) => !p.team)); // team entries are not players
+      freshBoard();
       state.undo = [];
       save();
       go('game');
@@ -3399,6 +3412,7 @@ function onResultClick(e) {
   } else if (a === 'rematch') {
     const rm = data.match;
     data.match = newMatch(rm.config, rm.roster);
+    freshBoard();
     state.undo = [];
     save();
     go('game');

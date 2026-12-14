@@ -8,7 +8,6 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
@@ -139,12 +138,12 @@ function drawFace(ctx, S, skin) {
     const m = new DOMMatrix().scale(span / tile.width, span / tile.width);
     pat.setTransform(m);
     ctx.globalCompositeOperation = 'overlay';
-    ctx.globalAlpha = 0.9;
+    ctx.globalAlpha = 0.5;
     ctx.fillStyle = pat;
     ctx.fillRect(0, 0, S, S);
     // a second pass in multiply deepens the gaps between fibre bundles
     ctx.globalCompositeOperation = 'multiply';
-    ctx.globalAlpha = 0.35;
+    ctx.globalAlpha = 0.12;
     ctx.fillRect(0, 0, S, S);
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
@@ -179,69 +178,7 @@ function drawFace(ctx, S, skin) {
     ctx.lineTo(c + 1.5 + Math.cos(a) * R.doubleOut * k, c + 2 + Math.sin(a) * R.doubleOut * k);
     ctx.stroke();
   }
-  wearFace(ctx, c, k, S);
   ctx.restore();
-}
-
-/*
- * A well-played board: where people aim most, the sisal gets fluffed up (lighter, with
- * loose fibre ends) and the paint fades. [sector index, radius mm, strength, size mm]
- */
-const WEAR = [
-  [0, 102, 1, 20], // treble 20
-  [0, 132, 0.55, 26], // big single 20
-  [0, 62, 0.4, 24],
-  [-1, 0, 0.7, 24], // bull
-  [11, 102, 0.55, 16], // treble 19
-  [19, 102, 0.35, 14], // treble 5
-  [1, 102, 0.35, 14], // treble 1
-  [0, 162, 0.45, 14], // double 20
-  [13, 162, 0.4, 13], // double 16
-  [8, 162, 0.3, 12], // double 2... and the usual finishing doubles
-  [5, 162, 0.3, 12], // double 6
-  [15, 162, 0.25, 12], // double 8
-];
-function wearFace(ctx, c, k, S) {
-  let seed = 7;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  WEAR.forEach(([i, r, str, size]) => {
-    const a = (-90 + i * 18) * DEG;
-    const x = c + (i < 0 ? 0 : Math.cos(a) * r * k);
-    const y = c + (i < 0 ? 0 : Math.sin(a) * r * k);
-    const R0 = size * k;
-    // faded paint: pull the colour toward grey
-    ctx.globalCompositeOperation = 'saturation';
-    let g = ctx.createRadialGradient(x, y, 0, x, y, R0);
-    g.addColorStop(0, `rgba(128,128,128,${0.55 * str})`);
-    g.addColorStop(1, 'rgba(128,128,128,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(x - R0, y - R0, R0 * 2, R0 * 2);
-    // fluffed sisal: a little lighter
-    ctx.globalCompositeOperation = 'screen';
-    g = ctx.createRadialGradient(x, y, 0, x, y, R0);
-    g.addColorStop(0, `rgba(214,200,170,${0.26 * str})`);
-    g.addColorStop(1, 'rgba(214,200,170,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(x - R0, y - R0, R0 * 2, R0 * 2);
-    // loose fibre ends
-    ctx.globalCompositeOperation = 'source-over';
-    const n = Math.round(260 * str * (S / 2048));
-    for (let j = 0; j < n; j++) {
-      const d = Math.sqrt(rnd()) * R0 * 0.9;
-      const t = rnd() * Math.PI * 2;
-      const px = x + Math.cos(t) * d;
-      const py = y + Math.sin(t) * d;
-      const len = (0.7 + rnd() * 1.3) * k;
-      const da = rnd() * Math.PI * 2;
-      ctx.strokeStyle = `rgba(236,224,196,${0.08 + rnd() * 0.18})`;
-      ctx.lineWidth = Math.max(0.5, 0.22 * k);
-      ctx.beginPath();
-      ctx.moveTo(px, py);
-      ctx.quadraticCurveTo(px + Math.cos(da + 0.6) * len * 0.6, py + Math.sin(da + 0.6) * len * 0.6, px + Math.cos(da) * len, py + Math.sin(da) * len);
-      ctx.stroke();
-    }
-  });
-  ctx.globalCompositeOperation = 'source-over';
 }
 
 function drawBump(ctx, S) {
@@ -1068,13 +1005,6 @@ export class Board3D {
     const size = this.size || 1024;
     const c = new EffectComposer(r);
     c.addPass(new RenderPass(this.scene, this.camera));
-    // soft contact shadows between the wires, the darts and the board
-    const ao = new GTAOPass(this.scene, this.camera, size, size);
-    ao.output = GTAOPass.OUTPUT.Default;
-    ao.blendIntensity = 0.75;
-    ao.updateGtaoMaterial({ radius: 0.18, distanceExponent: 1.4, thickness: 1, scale: 1, samples: 12, distanceFallOff: 1 });
-    ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
-    c.addPass(ao);
     // a gentle glow on the brightest lights and highlights
     this.bloom = new UnrealBloomPass(new THREE.Vector2(size, size), 0.18, 0.45, 0.97);
     c.addPass(this.bloom);
@@ -2426,9 +2356,10 @@ export class Board3D {
       const bx = bimg.getContext('2d');
       bx.drawImage(tile, 0, 0, bimg.width, bimg.height);
       this.bumpTex.wrapS = this.bumpTex.wrapT = THREE.RepeatWrapping;
-      this.bumpTex.repeat.set(452 / 120, 452 / 120);
+      // fine and even, like a new board's tightly packed fibre ends
+      this.bumpTex.repeat.set(452 / 45, 452 / 45);
       this.bumpTex.needsUpdate = true;
-      this.faceMat.bumpScale = 2.2;
+      this.faceMat.bumpScale = 0.55;
       this.faceMat.needsUpdate = true;
     }
     this.setSkin(this.skinName);
