@@ -117,6 +117,35 @@ for i in range(20):
     parts += straight_wire(f"radial_{i}", (r0 * math.cos(a), r0 * math.sin(a), 0.004), (r1 * math.cos(a), r1 * math.sin(a), 0.004), RADIAL)
 to_mesh_join(parts, "wires")
 
+# ── staples: small U-shaped clips over the wires, holding the spider to the board ──
+def staple(name, x, y, along):
+    """A staple straddling a wire at (x, y); `along` is the wire's direction (radians)."""
+    across = along + math.pi / 2
+    half = 0.016
+    ux, uy = math.cos(across) * half, math.sin(across) * half
+    cu = bpy.data.curves.new(name, "CURVE")
+    cu.dimensions = "3D"
+    cu.bevel_depth = 0.0022
+    cu.bevel_resolution = 1
+    sp = cu.splines.new("POLY")
+    pts = [(x - ux, y - uy, -0.004), (x - ux, y - uy, 0.012), (x + ux, y + uy, 0.012), (x + ux, y + uy, -0.004)]
+    sp.points.add(len(pts) - 1)
+    for p, c in zip(sp.points, pts):
+        p.co = (*c, 1)
+    return link(bpy.data.objects.new(name, cu))
+
+
+staples = []
+for i in range(20):
+    a = math.radians(90 - i * 18 - 9)
+    for r in (57, 132, 190):  # along each radial wire, between the rings
+        staples.append(staple(f"s{i}_{r}", r * MM * math.cos(a), r * MM * math.sin(a), a))
+    for key in ("trebleOut", "doubleOut"):  # on the ring wires, mid-segment
+        b = a + math.radians(9)
+        rr = R[key] * MM
+        staples.append(staple(f"t{i}_{key}", rr * math.cos(b), rr * math.sin(b), b + math.pi / 2))
+to_mesh_join(staples, "staples")
+
 # ── the numbers: raised metal numerals, upright, like a real number ring ──
 font = bpy.data.fonts.load(FONT) if FONT else None
 nums = []

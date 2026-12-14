@@ -173,13 +173,69 @@ function drawFace(ctx, S, skin) {
     ctx.lineTo(c + 1.5 + Math.cos(a) * R.doubleOut * k, c + 2 + Math.sin(a) * R.doubleOut * k);
     ctx.stroke();
   }
-  // Soft wear toward the treble 20 and bull, like a well-used board.
-  const wear = ctx.createRadialGradient(c, c - 102 * k, 0, c, c - 102 * k, 40 * k);
-  wear.addColorStop(0, 'rgba(255,255,255,.05)');
-  wear.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = wear;
-  ctx.fillRect(0, 0, S, S);
+  wearFace(ctx, c, k, S);
   ctx.restore();
+}
+
+/*
+ * A well-played board: where people aim most, the sisal gets fluffed up (lighter, with
+ * loose fibre ends) and the paint fades. [sector index, radius mm, strength, size mm]
+ */
+const WEAR = [
+  [0, 102, 1, 20], // treble 20
+  [0, 132, 0.55, 26], // big single 20
+  [0, 62, 0.4, 24],
+  [-1, 0, 0.7, 24], // bull
+  [11, 102, 0.55, 16], // treble 19
+  [19, 102, 0.35, 14], // treble 5
+  [1, 102, 0.35, 14], // treble 1
+  [0, 162, 0.45, 14], // double 20
+  [13, 162, 0.4, 13], // double 16
+  [8, 162, 0.3, 12], // double 2... and the usual finishing doubles
+  [5, 162, 0.3, 12], // double 6
+  [15, 162, 0.25, 12], // double 8
+];
+function wearFace(ctx, c, k, S) {
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  WEAR.forEach(([i, r, str, size]) => {
+    const a = (-90 + i * 18) * DEG;
+    const x = c + (i < 0 ? 0 : Math.cos(a) * r * k);
+    const y = c + (i < 0 ? 0 : Math.sin(a) * r * k);
+    const R0 = size * k;
+    // faded paint: pull the colour toward grey
+    ctx.globalCompositeOperation = 'saturation';
+    let g = ctx.createRadialGradient(x, y, 0, x, y, R0);
+    g.addColorStop(0, `rgba(128,128,128,${0.55 * str})`);
+    g.addColorStop(1, 'rgba(128,128,128,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - R0, y - R0, R0 * 2, R0 * 2);
+    // fluffed sisal: a little lighter
+    ctx.globalCompositeOperation = 'screen';
+    g = ctx.createRadialGradient(x, y, 0, x, y, R0);
+    g.addColorStop(0, `rgba(214,200,170,${0.26 * str})`);
+    g.addColorStop(1, 'rgba(214,200,170,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - R0, y - R0, R0 * 2, R0 * 2);
+    // loose fibre ends
+    ctx.globalCompositeOperation = 'source-over';
+    const n = Math.round(260 * str * (S / 2048));
+    for (let j = 0; j < n; j++) {
+      const d = Math.sqrt(rnd()) * R0 * 0.9;
+      const t = rnd() * Math.PI * 2;
+      const px = x + Math.cos(t) * d;
+      const py = y + Math.sin(t) * d;
+      const len = (0.7 + rnd() * 1.3) * k;
+      const da = rnd() * Math.PI * 2;
+      ctx.strokeStyle = `rgba(236,224,196,${0.08 + rnd() * 0.18})`;
+      ctx.lineWidth = Math.max(0.5, 0.22 * k);
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.quadraticCurveTo(px + Math.cos(da + 0.6) * len * 0.6, py + Math.sin(da + 0.6) * len * 0.6, px + Math.cos(da) * len, py + Math.sin(da) * len);
+      ctx.stroke();
+    }
+  });
+  ctx.globalCompositeOperation = 'source-over';
 }
 
 function drawBump(ctx, S) {
@@ -733,6 +789,13 @@ export class Board3D {
       };
       this.numberMat = new THREE.MeshStandardMaterial({ color: '#ececec', metalness: 1, roughness: 0.24, envMapIntensity: 0.8 });
       part('wires', this.wireMat, spider);
+      const staples = g.scene.getObjectByName('staples');
+      if (staples?.geometry) {
+        this.stapleMat ??= new THREE.MeshStandardMaterial({ color: '#c9ccd0', metalness: 1, roughness: 0.38 });
+        const st = new THREE.Mesh(staples.geometry.clone(), this.stapleMat);
+        st.castShadow = true;
+        s.add(st);
+      }
       part('numbers', this.numberMat, nums);
       part('surround', this.surroundMat, surround, false);
     });
