@@ -1,0 +1,5 @@
+{ "v": 1, "clips": [
+  { "file": "players/anon/a1.mp4", "cut": 5.4 },
+  { "file": "players/anon/a2.mp4", "cut": 5.2 },
+  { "file": "players/anon/a3.mp4", "cut": 5.6 }
+] }
